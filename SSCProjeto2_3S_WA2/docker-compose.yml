@@ -1,0 +1,11 @@
+# docker compose up --build  ->  http://localhost:8080/   (configs and media are mounted: edit them without rebuilding)
+services:
+  streamserver:
+    build: .
+    volumes: ["./config:/config:ro", "./media:/media:ro"]
+  proxy:
+    build: .
+    command: ["ProxySocketServer", "8080", "streamserver", "8081", "/config/proxycrypto.config"]
+    volumes: ["./config:/config:ro"]
+    ports: ["8080:8080"]
+    depends_on: [streamserver]

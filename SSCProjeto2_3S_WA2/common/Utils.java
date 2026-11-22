@@ -1,0 +1,64 @@
+import java.io.ByteArrayOutputStream;
+import java.security.MessageDigest;
+import java.util.Base64;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+
+/**
+ * Auxiliar functions (toHex is the one from the labs; the others are small crypto helpers).
+ */
+public class Utils {
+    private static String digits = "0123456789abcdef";
+
+    /** Hexadecimal string of the first 'length' bytes of data (from the labs). */
+    public static String toHex(byte[] data, int length) {
+        StringBuffer buf = new StringBuffer();
+        for (int i = 0; i != length; i++) {
+            int v = data[i] & 0xff;
+            buf.append(digits.charAt(v >> 4));
+            buf.append(digits.charAt(v & 0xf));
+        }
+        return buf.toString();
+    }
+
+    public static String toHex(byte[] data) {
+        return toHex(data, data.length);
+    }
+
+    public static byte[] fromBase64(String s) {
+        return Base64.getDecoder().decode(s.replaceAll("\\s", ""));
+    }
+
+    public static byte[] concat(byte[]... parts) throws Exception {
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        for (byte[] p : parts) o.write(p);
+        return o.toByteArray();
+    }
+
+    public static byte[] sha256(byte[]... parts) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        for (byte[] p : parts) md.update(p);
+        return md.digest();
+    }
+
+    /** HMAC over the concatenation of parts. alg is a JCA name, e.g. "HmacSHA256". */
+    public static byte[] hmac(String alg, byte[] key, byte[]... parts) throws Exception {
+        Mac m = Mac.getInstance(alg);
+        m.init(new SecretKeySpec(key, alg));
+        for (byte[] p : parts) m.update(p);
+        return m.doFinal();
+    }
+
+    /** Key derivation (HKDF, RFC 5869, with HMAC-SHA256): len bytes from the DH secret, bound to salt and label. */
+    public static byte[] kdf(byte[] secret, byte[] salt, String label, int len) throws Exception {
+        byte[] prk = hmac("HmacSHA256", salt, secret);          // extract
+        byte[] out = new byte[len], t = new byte[0];
+        for (int pos = 0, i = 1; pos < len; i++) {              // expand
+            t = hmac("HmacSHA256", prk, t, label.getBytes(), new byte[] { (byte) i });
+            int n = Math.min(t.length, len - pos);
+            System.arraycopy(t, 0, out, pos, n);
+            pos += n;
+        }
+        return out;
+    }
+}
