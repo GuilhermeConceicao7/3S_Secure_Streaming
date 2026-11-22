@@ -59,7 +59,7 @@ public class ProxySocketServer {
         try (ServerSocket server = new ServerSocket(port)) {
             System.out.println(
                     "Secure proxy on http://localhost:" + port + "/  ->  3S server " + serverHost + ":" + serverPort);
-            System.out.println("proposed suite: " + cfg.suites.get(0) + "  key agreement: " + cfg.keyAgreement);
+            System.out.println("proposed suite: " + cfg.suites);
             var pool = Executors.newCachedThreadPool();
             while (true) {
                 Socket client = server.accept();
@@ -161,7 +161,7 @@ public class ProxySocketServer {
     }
 
     static SecureStream handshake(InputStream in, OutputStream out, String media, String range) throws Exception {
-        Config.Suite suite = cfg.suites.get(0);
+
         long seqx = random.nextLong();
         byte[] np = new byte[32];
         random.nextBytes(np);
@@ -172,7 +172,9 @@ public class ProxySocketServer {
         DataOutputStream o = new DataOutputStream(bo);
         o.writeLong(seqx);
         o.write(np);
-        o.writeUTF(suite.pcc());
+        o.writeByte(cfg.suites.size());
+        for (Config.Suite su : cfg.suites)
+            o.writeUTF(su.pcc());
         o.writeShort(kp.getPublic().getEncoded().length);
         o.write(kp.getPublic().getEncoded());
         Msg t1 = new Msg(Msg.HELLO, bo.toByteArray());
@@ -195,7 +197,7 @@ public class ProxySocketServer {
             dhServer = d.readNBytes(d.readUnsignedShort());
             int bodyLen = t2.payload.length - bais.available();
             byte[] signature = d.readNBytes(d.readUnsignedShort());
-            Signature sig = Signature.getInstance("Ed25519");
+            Signature sig = Signature.getInstance("SHA256withECDSA");
             sig.initVerify(cfg.serverPublicKey);
             sig.update(SIG_LABEL);
             sig.update(Utils.sha256(t1.bytes()));
@@ -207,10 +209,9 @@ public class ProxySocketServer {
                 throw e;
             throw new IOException("malformed ACCEPT");
         }
-        if (seqy != seqx + 1)
-            throw new IOException("bad sequence number in ACCEPT");
-        if (!confirmed.equals(suite.pcc()))
-            throw new IOException("server confirmed a different configuration");
+        Config.Suite suite = Config.Suite.parse(confirmed);
+        if (!cfg.suites.contains(suite))
+            throw new IOException("server chose a suite we did not propose: " + suite);
 
         KeyAgreement ka = KeyAgreement.getInstance(cfg.keyAgreement);
         ka.init(kp.getPrivate());
@@ -220,11 +221,9 @@ public class ProxySocketServer {
         // ---- session keys (one set per direction)
         byte[] salt = Utils.sha256(t1.bytes(), t2.bytes());
         int k = suite.keyBits / 8;
-        Crypto toServer = new Crypto(suite, Utils.kdf(secret, salt, "enc c2s", k),
-                Utils.kdf(secret, salt, "mac c2s", suite.macLen()));
+        Crypto toServer = new Crypto(suite, Utils.kdf(suite.kdfHmac, secret, salt, "enc c2s", k), null);
         SecureStream s = new SecureStream();
-        s.crypto = new Crypto(suite, Utils.kdf(secret, salt, "enc s2c", k),
-                Utils.kdf(secret, salt, "mac s2c", suite.macLen()));
+        s.crypto = new Crypto(suite, Utils.kdf(suite.kdfHmac, secret, salt, "enc s2c", k), null);
 
         // ---- T3: SEQZ | SHA256(SRV) | media | range (encrypted)
         long seqz = seqy + 1;

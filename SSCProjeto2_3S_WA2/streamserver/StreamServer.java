@@ -7,32 +7,42 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.*;
 import java.security.spec.X509EncodedKeySpec;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.List;
 import java.util.concurrent.Executors;
 import javax.crypto.KeyAgreement;
 
 /**
- * Secure Stream Server: streams the MP4 files of mediaDir to Secure Proxies over the 3S secure channel.
- * (Same structure as the original StreamServer: one thread per connection, Range support, blocks read with RandomAccessFile.)
+ * Secure Stream Server: streams the MP4 files of mediaDir to Secure Proxies
+ * over the 3S secure channel.
+ * (Same structure as the original StreamServer: one thread per connection,
+ * Range support, blocks read with RandomAccessFile.)
  *
  * Handshake (see README):
- *   T1 HELLO   proxy->server  SEQX | NP | suite | ECDHE(proxy)
- *   T2 ACCEPT  server->proxy  SEQX+1 | SRV | suite | ECDHE(server) | Ed25519 signature      (authenticates the ECDHE exchange)
- *   T3 REQUEST proxy->server  encrypted: SEQX+2 | SHA256(SRV) | media | range
- *   then T4 DATA blocks (encrypted, sequence numbers) and finally T5 END.
+ * T1 HELLO proxy->server SEQX | NP | suite | ECDHE(proxy)
+ * T2 ACCEPT server->proxy SEQX+1 | SRV | suite | ECDHE(server) |
+ * SHA256withECDSA
+ * signature (authenticates the ECDHE exchange)
+ * T3 REQUEST proxy->server encrypted: SEQX+2 | SHA256(SRV) | media | range
+ * then T4 DATA blocks (encrypted, sequence numbers) and finally T5 END.
  *
- * Usage: java StreamServer [port=8081] [mediaDir=media] [config=config/sservercrypto.config]
+ * Usage: java StreamServer [port=8081] [mediaDir=media]
+ * [config=config/sservercrypto.config]
  */
 public class StreamServer {
 
     static final byte[] SIG_LABEL = "3S server signature".getBytes();
     static SecureRandom random = new SecureRandom();
 
-    /** What the handshake produces: the channel (server->proxy direction) and the request. */
+    /**
+     * What the handshake produces: the channel (server->proxy direction) and the
+     * request.
+     */
     static class Request {
         Config.Suite suite;
         Crypto crypto;
-        long seq;               // next sequence number to use
+        long seq; // next sequence number to use
         String media, range;
     }
 
@@ -40,10 +50,12 @@ public class StreamServer {
         int port = args.length > 0 ? Integer.parseInt(args[0]) : 8081;
         Path root = Paths.get(args.length > 1 ? args[1] : "media").toAbsolutePath().normalize();
         Config cfg = Config.load(args.length > 2 ? args[2] : "config/sservercrypto.config");
-        if (cfg.serverPrivateKey == null) throw new Exception("config needs <ServerIdentity><PrivateKey>");
+        if (cfg.serverPrivateKey == null)
+            throw new Exception("config needs <ServerIdentity><PrivateKey>");
 
         try (ServerSocket server = new ServerSocket(port)) {
-            System.out.println("3S stream server on port " + port + "  (dir: " + root + ", block size " + cfg.blockSize + ")");
+            System.out.println(
+                    "3S stream server on port " + port + "  (dir: " + root + ", block size " + cfg.blockSize + ")");
             System.out.println("accepted suites: " + cfg.suites + "  key agreement: " + cfg.keyAgreement);
             var pool = Executors.newCachedThreadPool();
             while (true) {
@@ -62,7 +74,8 @@ public class StreamServer {
             try {
                 req = handshake(in, out, cfg);
             } catch (Exception e) {
-                String why = e.getMessage() != null ? e.getMessage() : "peer closed the connection (" + e.getClass().getSimpleName() + ")";
+                String why = e.getMessage() != null ? e.getMessage()
+                        : "peer closed the connection (" + e.getClass().getSimpleName() + ")";
                 System.out.println("[server] handshake rejected: " + why);
                 Msg.sendAlert(out, why);
                 return;
@@ -76,13 +89,26 @@ public class StreamServer {
     static Request handshake(InputStream in, OutputStream out, Config cfg) throws Exception {
         // ---- T1
         Msg t1 = Msg.receive(in);
-        if (t1.type != Msg.HELLO) throw new IOException("expected HELLO");
+        if (t1.type != Msg.HELLO)
+            throw new IOException("expected HELLO");
         DataInputStream d = new DataInputStream(new ByteArrayInputStream(t1.payload));
         long seqx = d.readLong();
-        d.readNBytes(32);                                        // NP (proxy nonce; covered by the signature through H(T1))
-        Config.Suite suite = Config.Suite.parse(d.readUTF());
+        d.readNBytes(32);
+        int n = d.readUnsignedByte();
+        if (n < 1 || n > Config.MAX_PROPOSED_SUITES)
+            throw new IOException("bad number of proposed suites: " + n);
+        List<Config.Suite> proposed = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            try {
+                proposed.add(Config.Suite.parse(d.readUTF()));
+            } catch (IllegalArgumentException e) {
+                // unknown suite name: ignore it (as TLS does) and look at the others
+            }
+        }
         byte[] dhProxy = d.readNBytes(d.readUnsignedShort());
-        if (!cfg.accepts(suite)) throw new IOException("configuration not accepted: " + suite);
+        Config.Suite suite = cfg.choose(proposed);
+        if (suite == null)
+            throw new IOException("no common cipher suite (proposed " + proposed + ")");
 
         // ---- ECDHE: fresh key pair for this session
         KeyPair kp = KeyPairGenerator.getInstance(cfg.keyAgreement).generateKeyPair();
@@ -91,7 +117,8 @@ public class StreamServer {
         ka.doPhase(KeyFactory.getInstance(cfg.keyAgreement).generatePublic(new X509EncodedKeySpec(dhProxy)), true);
         byte[] secret = ka.generateSecret();
 
-        // ---- T2: signed with the server's long-term key => the proxy knows the ECDHE value really comes from the server
+        // ---- T2: signed with the server's long-term key => the proxy knows the ECDHE
+        // value really comes from the server
         byte[] srv = new byte[32];
         random.nextBytes(srv);
         ByteArrayOutputStream bo = new ByteArrayOutputStream();
@@ -102,10 +129,10 @@ public class StreamServer {
         o.writeShort(kp.getPublic().getEncoded().length);
         o.write(kp.getPublic().getEncoded());
         byte[] body = bo.toByteArray();
-        Signature sig = Signature.getInstance("Ed25519");
+        Signature sig = Signature.getInstance("SHA256withECDSA");
         sig.initSign(cfg.serverPrivateKey);
         sig.update(SIG_LABEL);
-        sig.update(Utils.sha256(t1.bytes()));                    // binds the signature to THIS hello
+        sig.update(Utils.sha256(t1.bytes()));
         sig.update(body);
         byte[] signature = sig.sign();
         o.writeShort(signature.length);
@@ -116,26 +143,32 @@ public class StreamServer {
         // ---- session keys (one set per direction)
         byte[] salt = Utils.sha256(t1.bytes(), t2.bytes());
         int k = suite.keyBits / 8;
-        Crypto fromProxy = new Crypto(suite, Utils.kdf(secret, salt, "enc c2s", k), Utils.kdf(secret, salt, "mac c2s", suite.macLen()));
+        Crypto fromProxy = new Crypto(suite, Utils.kdf(suite.kdfHmac, secret, salt, "enc c2s", k), null);
         Request req = new Request();
         req.suite = suite;
-        req.crypto = new Crypto(suite, Utils.kdf(secret, salt, "enc s2c", k), Utils.kdf(secret, salt, "mac s2c", suite.macLen()));
+        req.crypto = new Crypto(suite, Utils.kdf(suite.kdfHmac, secret, salt, "enc s2c", k), null);
 
         // ---- T3
         Msg t3 = Msg.receive(in);
-        if (t3.type != Msg.REQUEST) throw new IOException("expected REQUEST");
+        if (t3.type != Msg.REQUEST)
+            throw new IOException("expected REQUEST");
         d = new DataInputStream(new ByteArrayInputStream(fromProxy.open(Msg.aad(Msg.REQUEST, seqx + 2), t3.payload)));
         long seqz = d.readLong();
         byte[] answer = d.readNBytes(32);
         req.media = d.readUTF();
         req.range = d.readUTF();
-        if (seqz != seqx + 2) throw new IOException("bad sequence number in REQUEST");
-        if (!MessageDigest.isEqual(answer, Utils.sha256(srv))) throw new IOException("bad answer to the SRV challenge");
+        if (seqz != seqx + 2)
+            throw new IOException("bad sequence number in REQUEST");
+        if (!MessageDigest.isEqual(answer, Utils.sha256(srv)))
+            throw new IOException("bad answer to the SRV challenge");
         req.seq = seqz + 1;
         return req;
     }
 
-    /** Encrypts and sends one message (type DATA or END); returns its size on the wire. */
+    /**
+     * Encrypts and sends one message (type DATA or END); returns its size on the
+     * wire.
+     */
     static int send(OutputStream out, Request r, int type, byte[] plain) throws Exception {
         long seq = r.seq++;
         byte[] sealed = r.crypto.seal(Msg.aad(type, seq), plain);
@@ -148,14 +181,15 @@ public class StreamServer {
         DataOutputStream d = new DataOutputStream(b);
         byte[] rnd = new byte[12];
         random.nextBytes(rnd);
-        d.writeLong(r.seq);                                      // SEQF
+        d.writeLong(r.seq); // SEQF
         d.writeUTF("END");
-        d.writeUTF(Base64.getEncoder().encodeToString(rnd));     // random string
+        d.writeUTF(Base64.getEncoder().encodeToString(rnd)); // random string
         send(out, r, Msg.END, b.toByteArray());
     }
 
     static void sendMeta(OutputStream out, Request r, int status, long total, long start, long end) throws Exception {
-        send(out, r, Msg.DATA, ByteBuffer.allocate(28).putInt(status).putLong(total).putLong(start).putLong(end).array());
+        send(out, r, Msg.DATA,
+                ByteBuffer.allocate(28).putInt(status).putLong(total).putLong(start).putLong(end).array());
     }
 
     static void serveFile(OutputStream out, Path root, Request req, int blockSize) throws Exception {
@@ -168,7 +202,7 @@ public class StreamServer {
         }
         long size = Files.size(file), start = 0, end = size - 1;
         int status = 200;
-        String r = req.range;                                    // "Range: bytes=start-end" (same parsing as the original server)
+        String r = req.range; // "Range: bytes=start-end" (same parsing as the original server)
         if (!r.isEmpty() && r.startsWith("bytes=") && !r.contains(",")) {
             try {
                 String[] p = r.substring(6).trim().split("-", -1);
@@ -177,7 +211,8 @@ public class StreamServer {
                     s = Math.max(0, size - Long.parseLong(p[1]));
                 } else {
                     s = Long.parseLong(p[0]);
-                    if (p.length > 1 && !p[1].isEmpty()) e = Math.min(Long.parseLong(p[1]), size - 1);
+                    if (p.length > 1 && !p[1].isEmpty())
+                        e = Math.min(Long.parseLong(p[1]), size - 1);
                 }
                 if (s > e || s >= size) {
                     sendMeta(out, req, 416, size, 0, -1);
@@ -188,7 +223,7 @@ public class StreamServer {
                 end = e;
                 status = 206;
             } catch (NumberFormatException | ArrayIndexOutOfBoundsException ignored) {
-                // malformed Range -> serve the whole file
+
             }
         }
         sendMeta(out, req, status, size, start, end);
@@ -198,13 +233,15 @@ public class StreamServer {
             byte[] block = new byte[blockSize];
             while (remaining > 0) {
                 int n = raf.read(block, 0, (int) Math.min(block.length, remaining));
-                if (n < 0) break;
+                if (n < 0)
+                    break;
                 wire += send(out, req, Msg.DATA, java.util.Arrays.copyOf(block, n));
                 remaining -= n;
                 blocks++;
             }
         }
         sendEnd(out, req);
-        System.out.println("[server] " + req.media + " " + req.suite + " status=" + status + " blocks=" + blocks + " bytes sent on wire=" + wire);
+        System.out.println("[server] " + req.media + " " + req.suite + " status=" + status + " blocks=" + blocks
+                + " bytes sent on wire=" + wire);
     }
 }
