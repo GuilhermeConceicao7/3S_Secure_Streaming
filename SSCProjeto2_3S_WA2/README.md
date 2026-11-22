@@ -1,6 +1,6 @@
 # 3S – Secure Streaming Solution (Work Assignment 1)
 
-Secure Proxy + Secure Stream Server for MP4 streaming. Java 17+ (tested on 21), **no external libraries**.
+Secure Proxy + Secure Stream Server for MP4 streaming. Java 17+ (tested on 21). One dependency: BouncyCastle (`lib/bcprov-jdk18on-1.86.jar`, Argon2id and ECIES).
 Built on the provided code: `StreamServer`, `ProxySocketServer`, `HttpUtil` (media streaming base) and `Utils`
 (labs), with `Cipher.getInstance(ciphersuite)` as in the encryption labs.
 
@@ -21,10 +21,18 @@ browser --HTTP--> ProxySocketServer --[3S secure channel over TCP]--> StreamServ
 | `tools/AttackProxy.java`, `tools/GenKeys.java` | man-in-the-middle for the security tests; server key generator |
 
 ## Build and run
+The classpath separator is `;` on Windows and `:` on Linux/macOS.
+```powershell
+# Windows (PowerShell)
+powershell -ExecutionPolicy Bypass -File scripts\build.ps1
+java -cp "out;lib/*" StreamServer 8081 media config/sservercrypto.config                  # [port] [mediaDir] [config]
+java -cp "out;lib/*" ProxySocketServer 8080 localhost 8081 config/proxycrypto.config      # [port] [serverHost] [serverPort] [config]
+```
 ```sh
-scripts/build.sh                                   # javac -d out common/*.java streamserver/*.java streamproxy/*.java tools/*.java
-java -cp out StreamServer 8081 media config/sservercrypto.config                  # machine A:  [port] [mediaDir] [config]
-java -cp out ProxySocketServer 8080 <machine-A> 8081 config/proxycrypto.config    # machine B:  [port] [serverHost] [serverPort] [config]
+# Linux / macOS / WSL
+scripts/build.sh
+java -cp "out:lib/*" StreamServer 8081 media config/sservercrypto.config
+java -cp "out:lib/*" ProxySocketServer 8080 <machine-A> 8081 config/proxycrypto.config
 ```
 Open `http://localhost:8080/` (any MP4 in `media/`: `http://localhost:8080/video/<file>.mp4`).
 After every session the proxy prints: encrypted blocks received, decrypted+forwarded blocks, media bytes vs original
@@ -52,7 +60,7 @@ Supported suites (the server accepts every suite listed in its file; the proxy p
 | `chacha20-hmac256` | ChaCha20 (mode `NULL`) | – | HMAC-SHA256 | plain stream cipher + MAC |
 
 Change suite by pointing the proxy to another file – no recompilation. `bad-aes-ecb` must be refused (the proxy refuses to load it,
-and a server also answers a forged ECB proposal with an alert). New server key: `java -cp out GenKeys` and paste the two snippets
+and a server also answers a forged ECB proposal with an alert). New server key: `java -cp "out;lib/*" GenKeys` and paste the two snippets
 (the keys in `config/` are demo keys for the assignment).
 Suite string sent in the handshake: `ALG/MODE/PADDING/KEYBITS/MAC`, e.g. `AES/GCM/NoPadding/256/NULL`.
 

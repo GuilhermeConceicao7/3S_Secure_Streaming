@@ -10,8 +10,8 @@ ok()  { echo "  PASS  $1"; PASS=$((PASS+1)); }
 bad() { echo "  FAIL  $1"; FAIL=$((FAIL+1)); }
 wait_port() { for i in $(seq 60); do (echo > /dev/tcp/localhost/$1) 2>/dev/null && return 0; sleep 0.1; done; return 1; }
 wait_free() { for i in $(seq 60); do (echo > /dev/tcp/localhost/$1) 2>/dev/null || return 0; sleep 0.1; done; }
-start_server() { java -cp out StreamServer $SRV "$MDIR" "${1:-config/sservercrypto.config}" > /tmp/3s-server.log 2>&1 & wait_port $SRV; }
-start_proxy()  { java -cp out ProxySocketServer $PRX localhost "${2:-$SRV}" "$1" > /tmp/3s-proxy.log 2>&1 & wait_port $PRX; }
+start_server() { java -cp "out:lib/*" StreamServer $SRV "$MDIR" "${1:-config/sservercrypto.config}" > /tmp/3s-server.log 2>&1 & wait_port $SRV; }
+start_proxy()  { java -cp "out:lib/*" ProxySocketServer $PRX localhost "${2:-$SRV}" "$1" > /tmp/3s-proxy.log 2>&1 & wait_port $PRX; }
 stop_proxy()   { pkill -f '[P]roxySocketServer'; wait_free $PRX; }
 stop_server()  { pkill -f '[S]treamServer'; wait_free $SRV; }
 stop_mitm()    { pkill -f '[A]ttackProxy'; wait_free $MITM; }
@@ -47,7 +47,7 @@ n=$(cat /tmp/3s-conc-* | grep -c "^$REF$"); [ "$n" = 8 ] && ok "8 parallel sessi
 stop_proxy
 
 echo "== 4. Negotiation and authentication failures"
-java -cp out ProxySocketServer $PRX localhost $SRV config/proxy-variants/bad-aes-ecb.config > /tmp/3s-proxy.log 2>&1
+java -cp "out:lib/*" ProxySocketServer $PRX localhost $SRV config/proxy-variants/bad-aes-ecb.config > /tmp/3s-proxy.log 2>&1
 grep -q "ECB" /tmp/3s-proxy.log && ok "AES/ECB configuration refused by the proxy when the file is loaded (it never proposes it)" || bad "ECB config not refused"
 stop_proxy; stop_server
 start_server config/sservercrypto-gcm256-only.config
@@ -66,7 +66,7 @@ echo "== 5. Active attacker between proxy and server: corrupted data must never 
 for cfg in config/proxycrypto.config config/proxy-variants/aes256-cbc-hmac256.config config/proxy-variants/chacha20-poly1305.config config/proxy-variants/chacha20-hmac256.config; do
   for atk in "flip-data 5" "flip-accept 1" "drop 5" "dup 5" "swap 5" "truncate 5" "replay-old 5"; do
     set -- $atk
-    java -cp out AttackProxy $MITM localhost $SRV $1 $2 > /tmp/3s-attack.log 2>&1 & wait_port $MITM
+    java -cp "out:lib/*" AttackProxy $MITM localhost $SRV $1 $2 > /tmp/3s-attack.log 2>&1 & wait_port $MITM
     start_proxy $cfg $MITM
     curl -s -m 10 -o /tmp/3s-att.out localhost:$PRX/video/$NAME; sleep 0.4
     got=$(sha256sum /tmp/3s-att.out | cut -d' ' -f1)
@@ -78,7 +78,7 @@ done
 echo "== 6. Active attacker, proxy -> server direction (handshake messages)"
 for atk in "flip-hello 1 signature" "downgrade 1 signature" "ecb-hello 1 ECB" "flip-request 1 authentication"; do
   set -- $atk                                                # $3 = text the failure reason must contain
-  java -cp out AttackProxy $MITM localhost $SRV $1 $2 > /tmp/3s-attack.log 2>&1 & wait_port $MITM
+  java -cp "out:lib/*" AttackProxy $MITM localhost $SRV $1 $2 > /tmp/3s-attack.log 2>&1 & wait_port $MITM
   start_proxy config/proxycrypto.config $MITM
   curl -s -m 10 -o /tmp/3s-att.out localhost:$PRX/video/$NAME; sleep 0.4
   got=$(sha256sum /tmp/3s-att.out | cut -d' ' -f1)
