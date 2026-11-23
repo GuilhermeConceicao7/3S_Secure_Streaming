@@ -1,0 +1,10 @@
+# Demo keys for the assignment (EC P-256). Real deployments never keep private keys in git.
+
+AS sign PUBLIC key   -> Proxy + Stream Server (verify tokens and AS responses), step 4/5
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEBmqz9th1+ZnnqejaJcwLjtdcjFFKPUR55GUEefyNLKTd4/vKPbSplYc2o8X44GRKafCupn2oZ546jsXUV/fVug==
+
+AS enc PUBLIC key    -> Proxy + AdminClient (ECIES: encrypt passwords for the AS), part 3 / step 3
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE9TDYurbT7ekUQmGhsSXHWV9OIT1lXPFAipXwAa5lscs08LmT7XhAA4c6kZokzUia5WnpVZbMWBIfppS+PxEyPw==
+
+admin PRIVATE key    -> AdminClient only (signs MGMT requests). SECRET
+MEECAQAwEwYHKoZIzj0CAQYIKoZIzj0DAQcEJzAlAgEBBCAh2v//x4XFFkpEfqgDo3br1h4KIF4xoTq8vUEoblC6uQ==

@@ -70,4 +70,21 @@ public class Utils {
         }
         return out;
     }
+
+    /** Writes len(2 bytes) | bytes. */
+    public static void writeBytes(java.io.DataOutputStream out, byte[] b) throws java.io.IOException {
+        out.writeShort(b.length);
+        out.write(b);
+    }
+
+    /**
+     * Reads len(2 bytes) | bytes, refusing more than 'max' bytes (a forged length
+     * cannot exhaust memory).
+     */
+    public static byte[] readBytes(java.io.DataInputStream in, int max) throws java.io.IOException {
+        int len = in.readUnsignedShort();
+        if (len > max)
+            throw new java.io.IOException("field too long: " + len);
+        return in.readNBytes(len);
+    }
 }
