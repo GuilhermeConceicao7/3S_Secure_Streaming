@@ -6,13 +6,16 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 
-/**
- * One protocol message:  Header (always plaintext) || Payload
- * Header = version(2) | release(2) | type(1) | payload size(4)      (handshake version 1:1)
- */
 public class Msg {
-    public static final int HELLO = 1, ACCEPT = 2, REQUEST = 3, DATA = 4, END = 5, ALERT = 255;
+    public static final int HELLO = 1, ACCEPT = 2, REQUEST = 3, DATA = 4, END = 5,
+            AUTH_REQ = 10, AUTH_RESP = 11, AUTH_ERR = 12, // AUTH PROTOCOL (PROXY<->AS)
+            MGMT_REGISTER = 20, MGMT_MODIFY = 21, MGMT_DELETE = 22, MGMT_RESULT = 23, // MANAGEMENT API (ADMIN<->AS)
+            ALERT = 255;
     static final int MAX_PAYLOAD = 4 * 1024 * 1024;
+
+    private static final java.util.Set<Integer> TYPES = java.util.Set.of(
+            HELLO, ACCEPT, REQUEST, DATA, END, AUTH_REQ, AUTH_RESP, AUTH_ERR,
+            MGMT_REGISTER, MGMT_MODIFY, MGMT_DELETE, MGMT_RESULT, ALERT);
 
     public int type;
     public byte[] payload;
@@ -22,7 +25,10 @@ public class Msg {
         this.payload = payload;
     }
 
-    /** header || payload, exactly as sent on the wire (also used for the transcript hash) */
+    /**
+     * header || payload, exactly as sent on the wire (also used for the transcript
+     * hash)
+     */
     public byte[] bytes() throws IOException {
         ByteArrayOutputStream b = new ByteArrayOutputStream();
         DataOutputStream d = new DataOutputStream(b);
@@ -44,16 +50,23 @@ public class Msg {
         int version = d.readShort(), release = d.readShort();
         int type = d.readUnsignedByte();
         int len = d.readInt();
-        if (version != 1 || release != 1) throw new IOException("unsupported handshake version " + version + ":" + release);
-        if (type < 1 || (type > 5 && type != ALERT)) throw new IOException("unknown message type " + type);
-        if (len < 0 || len > MAX_PAYLOAD) throw new IOException("invalid payload size " + len);
+        if (version != 1 || release != 1)
+            throw new IOException("unsupported handshake version " + version + ":" + release);
+        if (!TYPES.contains(type))
+            throw new IOException("unknown message type " + type);
+        if (len < 0 || len > MAX_PAYLOAD)
+            throw new IOException("invalid payload size " + len);
         byte[] payload = new byte[len];
         d.readFully(payload);
-        if (type == ALERT) throw new IOException("alert from peer: " + new String(payload));
+        if (type == ALERT)
+            throw new IOException("alert from peer: " + new String(payload));
         return new Msg(type, payload);
     }
 
-    /** Associated data authenticated together with an encrypted payload: version | release | type | sequence number */
+    /**
+     * Associated data authenticated together with an encrypted payload: version |
+     * release | type | sequence number
+     */
     public static byte[] aad(int type, long seq) {
         return ByteBuffer.allocate(13).putShort((short) 1).putShort((short) 1).put((byte) type).putLong(seq).array();
     }
@@ -61,6 +74,7 @@ public class Msg {
     public static void sendAlert(OutputStream out, String text) {
         try {
             new Msg(ALERT, text.getBytes()).send(out);
-        } catch (IOException e) { /* peer already gone */ }
+        } catch (IOException e) {
+            /* peer already gone */ }
     }
 }
