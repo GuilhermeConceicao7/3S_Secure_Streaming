@@ -4,18 +4,22 @@
 cd "$(dirname "$0")/.."
 MEDIA=${1:-media/1.mp4}; NAME=$(basename "$MEDIA"); MDIR=$(dirname "$MEDIA")
 REF=$(sha256sum "$MEDIA" | cut -d' ' -f1); SIZE=$(stat -c %s "$MEDIA")
-SRV=8081; PRX=8080; MITM=9081
+SRV=8081; PRX=8080; MITM=9081; AS=8090
+PW=${ALICE_PW:?"set ALICE_PW with alice's password: ALICE_PW=... scripts/test-all.sh"}
 PASS=0; FAIL=0
 ok()  { echo "  PASS  $1"; PASS=$((PASS+1)); }
 bad() { echo "  FAIL  $1"; FAIL=$((FAIL+1)); }
 wait_port() { for i in $(seq 60); do (echo > /dev/tcp/localhost/$1) 2>/dev/null && return 0; sleep 0.1; done; return 1; }
 wait_free() { for i in $(seq 60); do (echo > /dev/tcp/localhost/$1) 2>/dev/null || return 0; sleep 0.1; done; }
 start_server() { java -cp "out:lib/*" StreamServer $SRV "$MDIR" "${1:-config/sservercrypto.config}" > /tmp/3s-server.log 2>&1 & wait_port $SRV; }
-start_proxy()  { java -cp "out:lib/*" ProxySocketServer $PRX localhost "${2:-$SRV}" "$1" > /tmp/3s-proxy.log 2>&1 & wait_port $PRX; }
+start_proxy()  { echo "$PW" | java -cp "out:lib/*" ProxySocketServer $PRX localhost "${2:-$SRV}" "$1" config/proxyauth.properties > /tmp/3s-proxy.log 2>&1 & wait_port $PRX; }
+start_as()     { java -cp "out:lib/*" AuthServer config/authserver.properties > /tmp/3s-as.log 2>&1 & wait_port $AS; }
 stop_proxy()   { pkill -f '[P]roxySocketServer'; wait_free $PRX; }
 stop_server()  { pkill -f '[S]treamServer'; wait_free $SRV; }
 stop_mitm()    { pkill -f '[A]ttackProxy'; wait_free $MITM; }
-trap 'stop_proxy; stop_server; stop_mitm' EXIT
+stop_as()      { pkill -f '[A]uthServer'; wait_free $AS; }
+trap 'stop_proxy; stop_server; stop_mitm; stop_as' EXIT
+start_as
 get() { curl -s -m ${T:-20} "$@" | sha256sum | cut -d' ' -f1; }
 
 echo "== 1. Every cipher suite (only the config file changes, no recompilation)"

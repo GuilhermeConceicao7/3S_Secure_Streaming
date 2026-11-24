@@ -20,14 +20,14 @@ import javax.crypto.KeyAgreement;
  * browser block by block.
  * After each session it prints the statistics required by the assignment.
  *
- * Usage: java ProxySocketServer [port=8080] [serverHost=localhost]
- * [serverPort=8081] [config=config/proxycrypto.config]
  */
 public class ProxySocketServer {
 
     static final byte[] SIG_LABEL = "3S server signature".getBytes();
     static SecureRandom random = new SecureRandom();
     static Config cfg;
+
+    static AuthClient auth;
 
     static final String INDEX_HTML = """
             <!doctype html>
@@ -55,6 +55,11 @@ public class ProxySocketServer {
         cfg = Config.load(args.length > 3 ? args[3] : "config/proxycrypto.config");
         if (cfg.serverPublicKey == null)
             throw new Exception("config needs <TrustedServer><PublicKey>");
+
+        String authCfg = args.length > 4 ? args[4] : "config/proxyauth.properties";
+        char[] password = readPassword("Password for the user in " + authCfg + ": ");
+        auth = new AuthClient(authCfg, password);
+        auth.getToken();
 
         try (ServerSocket server = new ServerSocket(port)) {
             System.out.println(
@@ -247,6 +252,7 @@ public class ProxySocketServer {
         SecureStream s = null;
         boolean headersSent = false, aborted = false;
         try (Socket server = new Socket(host, port)) {
+            String token = auth.getToken();
             server.setSoTimeout(30000);
             InputStream in = server.getInputStream();
             s = handshake(in, server.getOutputStream(), name, range);
@@ -305,12 +311,24 @@ public class ProxySocketServer {
                 double secs = Math.max(tLast - tFirst, 1) / 1e9;
                 double overhead = bytes == 0 ? 0 : 100.0 * (s.wireBytes - bytes) / bytes;
                 System.out.println(String.format(Locale.ROOT,
-                        "[session] %s %s range=%s | encrypted blocks received=%d, decrypted+forwarded=%d | media bytes=%d (original requested=%d) | received from server=%d bytes (+%.2f%%) | handshake=%.1f ms, streaming=%.3f s, throughput=%.2f MB/s%s",
-                        error == null ? "OK" : aborted ? "ABORTED-BY-BROWSER" : "FAILED", name, range, received,
+                        "[session] %s %s user=%s range=%s | encrypted blocks received=%d, decrypted+forwarded=%d | media bytes=%d (original requested=%d) | received from server=%d bytes (+%.2f%%) | handshake=%.1f ms, streaming=%.3f s, throughput=%.2f MB/s%s",
+                        error == null ? "OK" : aborted ? "ABORTED-BY-BROWSER" : "FAILED", name, auth.user(), range,
+                        received,
                         forwarded, bytes, announced,
                         s.wireBytes, overhead, handshakeMs, secs, bytes / secs / 1e6,
                         error == null ? "" : " | " + error));
             }
         }
+    }
+
+    static char[] readPassword(String prompt) throws IOException {
+        java.io.Console c = System.console();
+        if (c != null)
+            return c.readPassword(prompt);
+        System.err.print(prompt);
+        String line = new java.io.BufferedReader(new java.io.InputStreamReader(System.in)).readLine();
+        if (line == null)
+            throw new IOException("no password given");
+        return line.toCharArray();
     }
 }
