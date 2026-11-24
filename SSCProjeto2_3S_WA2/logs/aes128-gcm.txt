@@ -1,9 +1,0 @@
-Secure proxy on http://localhost:8080/  ->  3S server localhost:8081
-proposed suite: AES/GCM/NoPadding/128/NULL  key agreement: X25519
-[session] OK 1.mp4 range=null | encrypted blocks received=86, decrypted+forwarded=86 | media bytes=1405965 (original requested=1405965) | received from server=1409984 bytes (+0.29%) | handshake=213.6 ms, streaming=0.159 s, throughput=8.87 MB/s
-[session] OK 1.mp4 range=null | encrypted blocks received=86, decrypted+forwarded=86 | media bytes=1405965 (original requested=1405965) | received from server=1409984 bytes (+0.29%) | handshake=29.6 ms, streaming=0.166 s, throughput=8.47 MB/s
-[session] OK 1.mp4 range=null | encrypted blocks received=86, decrypted+forwarded=86 | media bytes=1405965 (original requested=1405965) | received from server=1409984 bytes (+0.29%) | handshake=27.4 ms, streaming=0.104 s, throughput=13.52 MB/s
-[session] OK 1.mp4 range=null | encrypted blocks received=86, decrypted+forwarded=86 | media bytes=1405965 (original requested=1405965) | received from server=1409984 bytes (+0.29%) | handshake=12.5 ms, streaming=0.074 s, throughput=19.05 MB/s
-[session] OK 1.mp4 range=null | encrypted blocks received=86, decrypted+forwarded=86 | media bytes=1405965 (original requested=1405965) | received from server=1409984 bytes (+0.29%) | handshake=14.8 ms, streaming=0.059 s, throughput=23.78 MB/s
-[session] OK 1.mp4 range=null | encrypted blocks received=86, decrypted+forwarded=86 | media bytes=1405965 (original requested=1405965) | received from server=1409984 bytes (+0.29%) | handshake=11.1 ms, streaming=0.068 s, throughput=20.79 MB/s
-[session] OK 1.mp4 range=null | encrypted blocks received=86, decrypted+forwarded=86 | media bytes=1405965 (original requested=1405965) | received from server=1409984 bytes (+0.29%) | handshake=11.4 ms, streaming=0.056 s, throughput=25.07 MB/s

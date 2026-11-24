@@ -2,12 +2,14 @@ import java.io.*;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
-import java.security.PublicKey;
 import java.security.spec.X509EncodedKeySpec;
 import java.security.interfaces.ECPublicKey;
 import java.util.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+
+import com.nimbusds.jwt.JWTClaimsSet;
+
 import java.security.*;
 
 /**
@@ -22,6 +24,11 @@ public class AuthServer {
   static UserStore users;
   static final long MAX_SKEW_MS = 60_000; // requests older or nwere are rejected
   static final NonceCache mgmtNonces = new NonceCache(MAX_SKEW_MS * 2);
+
+  static final long AUTH_SKEW_S = 30;
+  static final long MIN_VALIDITY_S = 30, MAX_VALIDITY_S = 150;
+  static final NonceCache authNonces = new NonceCache(2 * AUTH_SKEW_S * 1000);
+  static final SecureRandom random = new SecureRandom();
 
   public static void main(String[] args) throws Exception {
     cfg = AuthConfig.load(args.length > 0 ? args[0] : "config/authserver.properties");
@@ -48,7 +55,7 @@ public class AuthServer {
       try {
         switch (m.type) {
           case Msg.MGMT_REGISTER, Msg.MGMT_MODIFY, Msg.MGMT_DELETE -> handleMgmt(m, out);
-
+          case Msg.AUTH_REQ -> handleAuth(m, out);
           default -> throw new IOException("unexpected message type " + m.type);
         }
       } catch (Exception e) {
@@ -170,4 +177,116 @@ public class AuthServer {
       }
     return m;
   }
+
+  /**
+   * AUTH API: Claiming Credential -> token (AUTH_RESP) or a signed, generic error
+   * (AUTH_ERR).
+   */
+  static void handleAuth(Msg m, OutputStream out) throws Exception {
+    AuthRequest r = AuthRequest.parse(m);
+    AuthResponse res;
+    try {
+      res = AuthResponse.success(authenticate(r));
+      System.out.println("[as] authenticated " + r.email + " (proxy " + r.proxyId + ", aud " + r.audience + ")");
+    } catch (Exception e) {
+      System.out.println("[as] authentication of '" + r.email + "' failed: " + e.getMessage());
+      res = AuthResponse.error(r.nonce, "authentication failed", cfg.signKey);
+    }
+    res.toMsg().send(out);
+  }
+
+  /**
+   * All checks, cheapest first; returns the signed token. Factor failures count
+   * towards the account threshold.
+   */
+  static String authenticate(AuthRequest r) throws Exception {
+    long now = System.currentTimeMillis() / 1000;
+
+    long validity = r.notAfter - r.notBefore;
+    if (validity < MIN_VALIDITY_S || validity > MAX_VALIDITY_S)
+      throw new SecurityException("validity must be 30..150 s (got " + validity + ")");
+    if (Math.abs(now - r.notBefore) > AUTH_SKEW_S)
+      throw new SecurityException("notBefore too far from the AS clock");
+    if (!cfg.audiences.contains(r.audience))
+      throw new SecurityException("unknown audience " + r.audience);
+    if (r.nonce.length != 32)
+      throw new SecurityException("nonce must have 32 bytes");
+
+    UserRecord u = users.find(r.email);
+    if (u == null)
+      throw new SecurityException("unknown user");
+    if (u.blocked)
+      throw new SecurityException("account blocked");
+
+    if (!MessageDigest.isEqual(r.publicKey, u.publicKey))
+      throw fail(u, "public key differs from the registered one");
+    PublicKey registered = KeyFactory.getInstance("EC").generatePublic(new X509EncodedKeySpec(u.publicKey));
+    if (!r.verify(registered))
+      throw fail(u, "bad user signature");
+
+    if (!authNonces.fresh(r.nonce))
+      throw new SecurityException("replayed request");
+
+    if (!r.username.equals(u.username))
+      throw fail(u, "username does not match");
+    Map<String, String> claimed = parseAttrs(r.attrs);
+    if (claimed.isEmpty())
+      throw fail(u, "at least one attribute is required");
+    for (Map.Entry<String, String> e : claimed.entrySet())
+      if (!e.getValue().equals(u.attrs.get(e.getKey())))
+        throw fail(u, "attribute " + e.getKey() + " does not match");
+
+    if (!passwordMatches(u, r))
+      throw fail(u, "wrong password");
+
+    users.recordSuccess(u.email);
+    return issueToken(r, u, now);
+  }
+
+  /**
+   * Counts the failure (and maybe blocks the account); returns the exception to
+   * throw.
+   */
+  static SecurityException fail(UserRecord u, String why) throws IOException {
+    boolean blocked = users.recordFailure(u.email);
+    return new SecurityException(why + (blocked ? " -> account BLOCKED" : ""));
+  }
+
+  static boolean passwordMatches(UserRecord u, AuthRequest r) throws Exception {
+    byte[] pw;
+    try {
+      pw = Ecies.decrypt(cfg.encKey, r.encPassword, r.nonce);
+    } catch (Exception e) {
+      return false;
+    }
+    char[] chars = new String(pw, StandardCharsets.UTF_8).toCharArray();
+    try {
+      return MessageDigest.isEqual(u.pwHash, PasswordHash.hash(chars, u.salt, u.pwParams));
+    } finally {
+      Arrays.fill(pw, (byte) 0);
+      Arrays.fill(chars, '\0');
+    }
+  }
+
+  /** Authentication-Proof Credential: JWT signed by the AS (ES256). */
+  static String issueToken(AuthRequest r, UserRecord u, long now) throws Exception {
+    byte[] jti = new byte[16];
+    random.nextBytes(jti);
+    Base64.Encoder b64url = Base64.getUrlEncoder().withoutPadding();
+    JWTClaimsSet c = new JWTClaimsSet.Builder()
+        .issuer(cfg.issuer) // who issued it
+        .subject(u.email) // the authenticated user
+        .audience(r.audience) // the only service that may accept it
+        .issueTime(new Date(now * 1000))
+        .notBeforeTime(new Date(r.notBefore * 1000)) // validity requested in the
+        .expirationTime(new Date(r.notAfter * 1000)) // Claiming Credential (30..150 s)
+        .jwtID(b64url.encodeToString(jti)) // unique id of this token
+        .claim("nonce", b64url.encodeToString(Utils.sha256(r.nonce))) // binds the token to the request
+        .claim("cnf", Base64.getEncoder().encodeToString(u.publicKey)) // the user's key
+        .claim("proxy", r.proxyId) // the Proxy instance
+        .claim("username", u.username)
+        .build();
+    return Jwt.create(c, cfg.signKey);
+  }
+
 }

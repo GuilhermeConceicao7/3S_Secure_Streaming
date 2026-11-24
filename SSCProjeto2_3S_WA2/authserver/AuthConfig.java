@@ -12,6 +12,9 @@ public class AuthConfig {
                             // signKey)
   public PublicKey adminKey; // ECDSA P-256: only MGMT requests signed with the admin's key are accepted
 
+  public String issuer;
+  public java.util.Set<String> audiences;
+
   public static AuthConfig load(String file) throws Exception {
     Properties p = new Properties();
     try (FileInputStream in = new FileInputStream(file)) {
@@ -25,6 +28,8 @@ public class AuthConfig {
     c.signKey = kf.generatePrivate(new PKCS8EncodedKeySpec(Utils.fromBase64(required(p, "signPrivateKey"))));
     c.encKey = kf.generatePrivate(new PKCS8EncodedKeySpec(Utils.fromBase64(required(p, "encPrivateKey"))));
     c.adminKey = kf.generatePublic(new X509EncodedKeySpec(Utils.fromBase64(required(p, "adminPublicKey"))));
+    c.issuer = p.getProperty("issuer", "3S-AS").trim();
+    c.audiences = java.util.Set.of(p.getProperty("audiences", "3S-StreamServer").trim().split("\\s*,\\s*"));
     return c;
   }
 

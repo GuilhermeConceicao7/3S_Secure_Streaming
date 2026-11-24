@@ -70,4 +70,30 @@ public class UserStore {
     Files.write(tmp, lines, StandardCharsets.UTF_8);
     Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
   }
+
+  /**
+   * One more failed attempt; blocks the account at the threshold. Returns true if
+   * the account is now blocked.
+   */
+  public synchronized boolean recordFailure(String email) throws IOException {
+    UserRecord u = users.get(email);
+    if (u == null)
+      return false;
+    u.fails++;
+    if (u.fails >= u.maxFails)
+      u.blocked = true;
+    save();
+    return u.blocked;
+  }
+
+  /**
+   * Successful authentication: resets the counter (writes only if it changed).
+   */
+  public synchronized void recordSuccess(String email) throws IOException {
+    UserRecord u = users.get(email);
+    if (u != null && u.fails != 0) {
+      u.fails = 0;
+      save();
+    }
+  }
 }

@@ -116,6 +116,8 @@ public class AdminClient {
       Path f = Paths.get(cfg.getProperty("keysDir", "keys").trim(), r.email + ".key");
       Files.createDirectories(f.getParent());
       Files.write(f, newUserKey.getPrivate().getEncoded());
+      Path pub = f.resolveSibling(r.email + ".pub");
+      Files.write(pub, newUserKey.getPublic().getEncoded());
       System.out.println("user's private key saved in " + f + " (give it to the user; keep it secret)");
     }
   }
