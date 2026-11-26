@@ -21,18 +21,23 @@ public class AuthResponse {
   public String message = ""; // AUTH_ERR
   public byte[] signature = new byte[0]; // AUTH_ERR
 
-  public static AuthResponse success(String token) {
+  public byte[] certChain = new byte[0];
+
+  public static AuthResponse success(String token, byte[] asChain) {
     AuthResponse r = new AuthResponse();
     r.ok = true;
     r.token = token;
+    r.certChain = asChain;
     return r;
   }
 
-  public static AuthResponse error(byte[] nonce, String message, PrivateKey asSignKey) throws Exception {
+  public static AuthResponse error(byte[] nonce, String message, PrivateKey asSignKey, byte[] asChain)
+      throws Exception {
     AuthResponse r = new AuthResponse();
     r.ok = false;
     r.nonce = nonce;
     r.message = message;
+    r.certChain = asChain;
     Signature s = Signature.getInstance("SHA256withECDSA");
     s.initSign(asSignKey);
     s.update(r.errorSignedPart());
@@ -61,10 +66,12 @@ public class AuthResponse {
     DataOutputStream o = new DataOutputStream(b);
     if (ok) {
       o.writeUTF(token);
+      Utils.writeBytes(o, certChain);
       return new Msg(Msg.AUTH_RESP, b.toByteArray());
     }
     o.write(errorSignedPart());
     Utils.writeBytes(o, signature);
+    Utils.writeBytes(o, certChain);
     return new Msg(Msg.AUTH_ERR, b.toByteArray());
   }
 
@@ -76,12 +83,14 @@ public class AuthResponse {
       r.token = d.readUTF();
       if (r.token.length() > Jwt.MAX_LEN)
         throw new IOException("token too long");
+      r.certChain = Utils.readBytes(d, 16384);
     } else if (m.type == Msg.AUTH_ERR) {
       if (!d.readUTF().equals(ERR_LABEL))
         throw new IOException("not an authentication error");
       r.nonce = Utils.readBytes(d, 64);
       r.message = d.readUTF();
       r.signature = Utils.readBytes(d, 256);
+      r.certChain = Utils.readBytes(d, 16384);
     } else {
       throw new IOException("expected AUTH_RESP or AUTH_ERR");
     }

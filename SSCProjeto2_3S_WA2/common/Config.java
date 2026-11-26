@@ -21,6 +21,14 @@ import org.w3c.dom.NodeList;
 public class Config {
 
     public static final int MAX_PROPOSED_SUITES = 8;
+    public PublicKey asPublicKey; // server side: the trusted AS's signing key (verifies tokens)
+    public String asIssuer = "3S-AS"; // server side: expected iss of the tokens
+    public String serverName; // server side: expected aud of the tokens
+
+    public java.security.cert.X509Certificate ca;
+    public java.util.List<java.security.cert.X509Certificate> serverChain;
+    public byte[] serverChainBytes;
+    public String trustedServerName;
 
     /**
      * One cipher suite. Wire/config string (PCC): ALG/MODE/PADDING/KEYBITS/MAC e.g.
@@ -118,12 +126,29 @@ public class Config {
             c.keyAgreement = text(root, "KeyAgreement");
         if (text(root, "BlockSize") != null)
             c.blockSize = Integer.parseInt(text(root, "BlockSize"));
-        KeyFactory kf = KeyFactory.getInstance("EC");
-        if (text(root, "PublicKey") != null)
-            c.serverPublicKey = kf.generatePublic(new X509EncodedKeySpec(Utils.fromBase64(text(root, "PublicKey"))));
-        if (text(root, "PrivateKey") != null)
-            c.serverPrivateKey = kf
-                    .generatePrivate(new PKCS8EncodedKeySpec(Utils.fromBase64(text(root, "PrivateKey"))));
+        Element sid = find(root, "ServerIdentity"); // server: its own key + certificate chain
+        if (sid != null) {
+            char[] pw = Utils.secret("SS_KEYSTORE_PW", text(sid, "Password"));
+            java.security.KeyStore ks = Pki.keystore(text(sid, "Keystore"), pw);
+            String alias = text(sid, "Alias");
+            c.serverPrivateKey = Pki.privateKey(ks, alias, pw);
+            c.serverChain = Pki.chain(ks, alias);
+            c.serverChainBytes = Pki.encode(c.serverChain);
+            java.util.Arrays.fill(pw, '\0');
+        }
+        c.trustedServerName = text(find(root, "TrustedServer"), "Name");
+        String caFile = text(root, "TrustedCA");
+        if (caFile != null)
+            c.ca = Pki.readCert(caFile);
+        Element tas = find(root, "TrustedAS");
+        if (tas != null) {
+            if (text(tas, "Issuer") != null)
+                c.asIssuer = text(tas, "Issuer");
+            if (c.ca == null)
+                throw new IllegalArgumentException("<TrustedAS> needs <TrustedCA>");
+            c.asPublicKey = Pki.validate(java.util.List.of(Pki.readCert(text(tas, "Certificate"))), c.ca, c.asIssuer);
+        }
+        c.serverName = text(root, "ServerName");
         return c;
     }
 

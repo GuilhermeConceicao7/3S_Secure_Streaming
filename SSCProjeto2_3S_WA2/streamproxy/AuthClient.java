@@ -15,11 +15,13 @@ public class AuthClient {
   private static final SecureRandom random = new SecureRandom();
 
   private final Properties cfg = new Properties();
-  private final PublicKey asSignKey, asEncKey;
-  private final PrivateKey userKey;
-  private final byte[] userPublicKey;
   private final char[] password; // TO CHANCE this is not secure to save the password in local memory
   private final long validity;
+
+  private final java.security.cert.X509Certificate ca;
+  private final PublicKey asEncKey;
+  private final PrivateKey userKey;
+  private final byte[] userPublicKey, userChain;
 
   private String token;
   private long expiry;
@@ -29,10 +31,17 @@ public class AuthClient {
       cfg.load(in);
     }
     KeyFactory kf = KeyFactory.getInstance("EC");
-    asSignKey = kf.generatePublic(new X509EncodedKeySpec(Utils.fromBase64(get("asSignPublicKey"))));
+
     asEncKey = kf.generatePublic(new X509EncodedKeySpec(Utils.fromBase64(get("asEncPublicKey"))));
-    userKey = kf.generatePrivate(new PKCS8EncodedKeySpec(Files.readAllBytes(Path.of(get("userPrivateKey")))));
-    userPublicKey = Files.readAllBytes(Path.of(get("userPublicKey")));
+    ca = Pki.readCert(get("caCert"));
+    char[] kpw = AuthConfig.secret("USER_KEYSTORE_PW", cfg.getProperty("userKeystorePassword"));
+    java.security.KeyStore ks = Pki.keystore(get("userKeystore"), kpw);
+    String alias = get("userKeystoreAlias");
+    userKey = Pki.privateKey(ks, alias, kpw);
+    java.util.List<java.security.cert.X509Certificate> chain = Pki.chain(ks, alias);
+    userPublicKey = chain.get(0).getPublicKey().getEncoded();
+    userChain = Pki.encode(chain);
+    Arrays.fill(kpw, '\0');
     validity = Long.parseLong(get("validity"));
     this.password = password;
   }
@@ -73,6 +82,7 @@ public class AuthClient {
       Arrays.fill(pw, (byte) 0);
     }
     r.publicKey = userPublicKey;
+    r.certChain = userChain;
     r.sign(userKey);
 
     AuthResponse res;
@@ -80,6 +90,12 @@ public class AuthClient {
       s.setSoTimeout(15000);
       r.toMsg().send(s.getOutputStream());
       res = AuthResponse.parse(Msg.receive(s.getInputStream()));
+    }
+    PublicKey asSignKey;
+    try {
+      asSignKey = Pki.validate(Pki.decode(res.certChain), ca, get("asName")); // our CA, CN=3S-AS
+    } catch (Exception e) {
+      throw new SecurityException("AS certificate rejected: " + e.getMessage());
     }
 
     if (!res.ok) {
@@ -106,5 +122,13 @@ public class AuthClient {
     if (v == null || v.isBlank())
       throw new IllegalArgumentException("proxyauth config needs " + k);
     return v.trim();
+  }
+
+  public byte[] sign(byte[]... parts) throws Exception {
+    Signature s = Signature.getInstance("SHA256withECDSA");
+    s.initSign(userKey);
+    for (byte[] p : parts)
+      s.update(p);
+    return s.sign();
   }
 }

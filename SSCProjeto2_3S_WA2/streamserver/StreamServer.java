@@ -13,6 +13,8 @@ import java.util.List;
 import java.util.concurrent.Executors;
 import javax.crypto.KeyAgreement;
 
+import com.nimbusds.jwt.JWTClaimsSet;
+
 /**
  * Secure Stream Server: streams the MP4 files of mediaDir to Secure Proxies
  * over the 3S secure channel.
@@ -35,6 +37,10 @@ public class StreamServer {
     static final byte[] SIG_LABEL = "3S server signature".getBytes();
     static SecureRandom random = new SecureRandom();
 
+    static final byte[] PROXY_SIG_LABEL = "3S proxy signature".getBytes();
+    static final long TOKEN_SKEW_S = 5;
+    static final NonceCache helloNonces = new NonceCache((150 + 2 * TOKEN_SKEW_S) * 1000);
+
     /**
      * What the handshake produces: the channel (server->proxy direction) and the
      * request.
@@ -44,6 +50,7 @@ public class StreamServer {
         Crypto crypto;
         long seq; // next sequence number to use
         String media, range;
+        String user;
     }
 
     public static void main(String[] args) throws Exception {
@@ -52,6 +59,8 @@ public class StreamServer {
         Config cfg = Config.load(args.length > 2 ? args[2] : "config/sservercrypto.config");
         if (cfg.serverPrivateKey == null)
             throw new Exception("config needs <ServerIdentity><PrivateKey>");
+        if (cfg.asPublicKey == null || cfg.serverName == null)
+            throw new Exception("config needs <TrustedAS><PublicKey> and <ServerName>");
 
         try (ServerSocket server = new ServerSocket(port)) {
             System.out.println(
@@ -93,7 +102,7 @@ public class StreamServer {
             throw new IOException("expected HELLO");
         DataInputStream d = new DataInputStream(new ByteArrayInputStream(t1.payload));
         long seqx = d.readLong();
-        d.readNBytes(32);
+        byte[] np = d.readNBytes(32);
         int n = d.readUnsignedByte();
         if (n < 1 || n > Config.MAX_PROPOSED_SUITES)
             throw new IOException("bad number of proposed suites: " + n);
@@ -106,9 +115,20 @@ public class StreamServer {
             }
         }
         byte[] dhProxy = d.readNBytes(d.readUnsignedShort());
+        String token = d.readUTF();
+        int signedLen = t1.payload.length - d.available(); // everything before the signature
+        byte[] proxySig = d.readNBytes(d.readUnsignedShort());
+        if (np.length != 32 || d.available() != 0)
+            throw new IOException("malformed HELLO");
+
+        // cheap checks first; ECDHE (the expensive part) only for an authenticated,
+        // fresh HELLO
         Config.Suite suite = cfg.choose(proposed);
         if (suite == null)
             throw new IOException("no common cipher suite (proposed " + proposed + ")");
+        String user = checkToken(token, t1.payload, signedLen, proxySig, cfg);
+        if (!helloNonces.fresh(np))
+            throw new IOException("replayed HELLO");
 
         // ---- ECDHE: fresh key pair for this session
         KeyPair kp = KeyPairGenerator.getInstance(cfg.keyAgreement).generateKeyPair();
@@ -137,6 +157,7 @@ public class StreamServer {
         byte[] signature = sig.sign();
         o.writeShort(signature.length);
         o.write(signature);
+        Utils.writeBytes(o, cfg.serverChainBytes);
         Msg t2 = new Msg(Msg.ACCEPT, bo.toByteArray());
         t2.send(out);
 
@@ -146,6 +167,7 @@ public class StreamServer {
         Crypto fromProxy = new Crypto(suite, Utils.kdf(suite.kdfHmac, secret, salt, "enc c2s", k), null);
         Request req = new Request();
         req.suite = suite;
+        req.user = user;
         req.crypto = new Crypto(suite, Utils.kdf(suite.kdfHmac, secret, salt, "enc s2c", k), null);
 
         // ---- T3
@@ -163,6 +185,45 @@ public class StreamServer {
             throw new IOException("bad answer to the SRV challenge");
         req.seq = seqz + 1;
         return req;
+    }
+
+    /**
+     * The HELLO is accepted only with a token issued by the trusted AS, for this
+     * server, valid now,
+     * and a HELLO signature made with the key the token certifies (cnf): a stolen
+     * token is useless.
+     */
+    static String checkToken(String token, byte[] t1, int signedLen, byte[] proxySig, Config cfg) throws Exception {
+        JWTClaimsSet c;
+        try {
+            c = Jwt.verify(token, cfg.asPublicKey); // ES256 + AS signature
+        } catch (SecurityException e) {
+            throw new IOException("token rejected: " + e.getMessage());
+        }
+        if (!cfg.asIssuer.equals(c.getIssuer()))
+            throw new IOException("token rejected: wrong issuer");
+        if (c.getAudience() == null || !c.getAudience().contains(cfg.serverName))
+            throw new IOException("token rejected: not issued for this server");
+        if (c.getNotBeforeTime() == null || c.getExpirationTime() == null)
+            throw new IOException("token rejected: no validity period");
+        long now = System.currentTimeMillis() / 1000;
+        if (now + TOKEN_SKEW_S < c.getNotBeforeTime().getTime() / 1000)
+            throw new IOException("token rejected: not yet valid");
+        if (now - TOKEN_SKEW_S >= c.getExpirationTime().getTime() / 1000)
+            throw new IOException("token rejected: expired");
+
+        String cnf = c.getStringClaim("cnf");
+        if (cnf == null)
+            throw new IOException("token rejected: no cnf (user key)");
+        PublicKey userKey = KeyFactory.getInstance("EC")
+                .generatePublic(new X509EncodedKeySpec(Base64.getDecoder().decode(cnf)));
+        Signature s = Signature.getInstance("SHA256withECDSA");
+        s.initVerify(userKey);
+        s.update(PROXY_SIG_LABEL);
+        s.update(t1, 0, signedLen);
+        if (!s.verify(proxySig))
+            throw new IOException("bad proxy signature on HELLO (not the token's owner)");
+        return c.getSubject();
     }
 
     /**
@@ -241,7 +302,8 @@ public class StreamServer {
             }
         }
         sendEnd(out, req);
-        System.out.println("[server] " + req.media + " " + req.suite + " status=" + status + " blocks=" + blocks
-                + " bytes sent on wire=" + wire);
+        System.out.println(
+                "[server] " + req.media + " user=" + req.user + req.suite + " status=" + status + " blocks=" + blocks
+                        + " bytes sent on wire=" + wire);
     }
 }

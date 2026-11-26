@@ -61,8 +61,9 @@ stop_proxy; stop_server
 start_server config/sservercrypto-impostor.config
 start_proxy config/proxycrypto.config
 c=$(curl -s -m 10 -o /dev/null -w '%{http_code}' localhost:$PRX/video/$NAME); sleep 0.4
-[ "$c" = 502 ] && grep -q "signature invalid" /tmp/3s-proxy.log && ok "server with a different identity key (impersonation / MITM) -> ECDSA signature rejected by proxy" || bad "impostor server ($c)"
-stop_proxy; stop_server
+[ "$c" = 502 ] && grep -q "server certificate rejected" /tmp/3s-proxy.log && ok "impostor server (self-signed certificate, not from our CA) -> rejected by proxy" || bad "impostor server ($c)"
+stop_proxy; 
+stop_server
 start_server
 
 echo "== 5. Active attacker between proxy and server: corrupted data must never be played"

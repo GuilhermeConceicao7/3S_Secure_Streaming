@@ -24,6 +24,7 @@ import javax.crypto.KeyAgreement;
 public class ProxySocketServer {
 
     static final byte[] SIG_LABEL = "3S server signature".getBytes();
+    static final byte[] PROXY_SIG_LABEL = "3S proxy signature".getBytes();
     static SecureRandom random = new SecureRandom();
     static Config cfg;
 
@@ -53,8 +54,8 @@ public class ProxySocketServer {
         String serverHost = args.length > 1 ? args[1] : "localhost";
         int serverPort = args.length > 2 ? Integer.parseInt(args[2]) : 8081;
         cfg = Config.load(args.length > 3 ? args[3] : "config/proxycrypto.config");
-        if (cfg.serverPublicKey == null)
-            throw new Exception("config needs <TrustedServer><PublicKey>");
+        if (cfg.ca == null || cfg.trustedServerName == null)
+            throw new Exception("config needs <TrustedCA> and <TrustedServer><Name>");
 
         String authCfg = args.length > 4 ? args[4] : "config/proxyauth.properties";
         char[] password = readPassword("Password for the user in " + authCfg + ": ");
@@ -165,14 +166,15 @@ public class ProxySocketServer {
         }
     }
 
-    static SecureStream handshake(InputStream in, OutputStream out, String media, String range) throws Exception {
+    static SecureStream handshake(InputStream in, OutputStream out, String media, String range, String token)
+            throws Exception {
 
         long seqx = random.nextLong();
         byte[] np = new byte[32];
         random.nextBytes(np);
         KeyPair kp = KeyPairGenerator.getInstance(cfg.keyAgreement).generateKeyPair();
 
-        // ---- T1: SEQX | NP | suite | ECDHE(proxy)
+        // ---- T1: SEQX | NP | suite | ECDHE(proxy) | token | user sign
         ByteArrayOutputStream bo = new ByteArrayOutputStream();
         DataOutputStream o = new DataOutputStream(bo);
         o.writeLong(seqx);
@@ -182,6 +184,10 @@ public class ProxySocketServer {
             o.writeUTF(su.pcc());
         o.writeShort(kp.getPublic().getEncoded().length);
         o.write(kp.getPublic().getEncoded());
+        o.writeUTF(token);
+        byte[] proxySig = auth.sign(PROXY_SIG_LABEL, bo.toByteArray());
+        o.writeShort(proxySig.length);
+        o.write(proxySig);
         Msg t1 = new Msg(Msg.HELLO, bo.toByteArray());
         t1.send(out);
 
@@ -202,15 +208,25 @@ public class ProxySocketServer {
             dhServer = d.readNBytes(d.readUnsignedShort());
             int bodyLen = t2.payload.length - bais.available();
             byte[] signature = d.readNBytes(d.readUnsignedShort());
+            byte[] chainBytes = Utils.readBytes(d, 16384);
+            if (d.available() != 0)
+                throw new IOException("malformed ACCEPT");
+            PublicKey serverKey;
+            try {
+                serverKey = Pki.validate(Pki.decode(chainBytes), cfg.ca, cfg.trustedServerName); // our CA,
+                                                                                                 // CN=3S-StreamServer
+            } catch (Exception e) {
+                throw new IOException("server certificate rejected: " + e.getMessage());
+            }
             Signature sig = Signature.getInstance("SHA256withECDSA");
-            sig.initVerify(cfg.serverPublicKey);
+            sig.initVerify(serverKey);
             sig.update(SIG_LABEL);
             sig.update(Utils.sha256(t1.bytes()));
             sig.update(t2.payload, 0, bodyLen);
             if (!sig.verify(signature))
                 throw new IOException("server signature invalid (possible man-in-the-middle)");
         } catch (IOException e) {
-            if (e.getMessage() != null && e.getMessage().startsWith("server signature"))
+            if (e.getMessage() != null && e.getMessage().startsWith("server "))
                 throw e;
             throw new IOException("malformed ACCEPT");
         }
@@ -255,7 +271,7 @@ public class ProxySocketServer {
             String token = auth.getToken();
             server.setSoTimeout(30000);
             InputStream in = server.getInputStream();
-            s = handshake(in, server.getOutputStream(), name, range);
+            s = handshake(in, server.getOutputStream(), name, range, token);
             handshakeMs = (System.nanoTime() - t0) / 1e6;
 
             // first protected message: status | total size | start | end

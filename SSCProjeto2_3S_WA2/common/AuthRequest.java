@@ -28,6 +28,8 @@ public class AuthRequest {
   public byte[] publicKey = new byte[0];
   public byte[] signature = new byte[0];
 
+  public byte[] certChain = new byte[0];
+
   byte[] signedPart() throws IOException {
     ByteArrayOutputStream b = new ByteArrayOutputStream();
     DataOutputStream o = new DataOutputStream(b);
@@ -63,6 +65,7 @@ public class AuthRequest {
     DataOutputStream o = new DataOutputStream(b);
     o.write(signedPart());
     Utils.writeBytes(o, publicKey);
+    Utils.writeBytes(o, certChain);
     Utils.writeBytes(o, signature);
     return new Msg(Msg.AUTH_REQ, b.toByteArray());
   }
@@ -84,6 +87,7 @@ public class AuthRequest {
     r.notAfter = d.readLong();
     r.encPassword = Utils.readBytes(d, 1024);
     r.publicKey = Utils.readBytes(d, 1024);
+    r.certChain = Utils.readBytes(d, 16384);
     r.signature = Utils.readBytes(d, 256);
     if (d.available() != 0)
       throw new IOException("trailing data in AUTH_REQ");

@@ -1,3 +1,4 @@
+
 import java.io.*;
 import java.net.Socket;
 import java.nio.ByteBuffer;
@@ -74,6 +75,7 @@ public class AdminClient {
               newUserKey = newKeyPair();
               r.publicKey = newUserKey.getPublic().getEncoded();
             }
+            case "cert" -> r.publicKey = Pki.readCert(kv[1]).getPublicKey().getEncoded();
             default -> throw new IllegalArgumentException("unknown option " + opt);
           }
         }
@@ -106,7 +108,8 @@ public class AdminClient {
       r.toMsg().send(s.getOutputStream());
       res = MgmtResult.parse(Msg.receive(s.getInputStream()));
     }
-    if (!res.verify(publicKey("asSignPublicKey")))
+    if (!res.verify(
+        Pki.validate(java.util.List.of(Pki.readCert(required("asCert"))), Pki.readCert(required("caCert")), "3S-AS")))
       throw new SecurityException("answer not signed by the AS");
     if (!MessageDigest.isEqual(res.nonce, r.nonce))
       throw new SecurityException("answer is not for this request (replay?)");

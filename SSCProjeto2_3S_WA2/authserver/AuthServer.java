@@ -186,11 +186,11 @@ public class AuthServer {
     AuthRequest r = AuthRequest.parse(m);
     AuthResponse res;
     try {
-      res = AuthResponse.success(authenticate(r));
+      res = AuthResponse.success(authenticate(r), cfg.signChainBytes);
       System.out.println("[as] authenticated " + r.email + " (proxy " + r.proxyId + ", aud " + r.audience + ")");
     } catch (Exception e) {
       System.out.println("[as] authentication of '" + r.email + "' failed: " + e.getMessage());
-      res = AuthResponse.error(r.nonce, "authentication failed", cfg.signKey);
+      res = AuthResponse.error(r.nonce, "authentication failed", cfg.signKey, cfg.signChainBytes);
     }
     res.toMsg().send(out);
   }
@@ -217,6 +217,15 @@ public class AuthServer {
       throw new SecurityException("unknown user");
     if (u.blocked)
       throw new SecurityException("account blocked");
+
+    PublicKey certified;
+    try {
+      certified = Pki.validate(Pki.decode(r.certChain), cfg.ca, r.email);
+    } catch (Exception e) {
+      throw fail(u, "user certificate rejected: " + e.getMessage());
+    }
+    if (!MessageDigest.isEqual(certified.getEncoded(), u.publicKey))
+      throw fail(u, "user certificate does not certify the registered key");
 
     if (!MessageDigest.isEqual(r.publicKey, u.publicKey))
       throw fail(u, "public key differs from the registered one");

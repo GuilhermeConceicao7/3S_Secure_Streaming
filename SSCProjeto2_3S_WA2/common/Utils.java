@@ -87,4 +87,13 @@ public class Utils {
             throw new java.io.IOException("field too long: " + len);
         return in.readNBytes(len);
     }
+
+    static char[] secret(String env, String fallback) {
+        String v = System.getenv(env);
+        if (v == null)
+            v = fallback;
+        if (v == null || v.isBlank())
+            throw new IllegalArgumentException("set " + env + " (or the password in the config)");
+        return v.trim().toCharArray();
+    }
 }
