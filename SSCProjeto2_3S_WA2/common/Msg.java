@@ -12,6 +12,7 @@ public class Msg {
             MGMT_REGISTER = 20, MGMT_MODIFY = 21, MGMT_DELETE = 22, MGMT_RESULT = 23, // MANAGEMENT API (ADMIN<->AS)
             ALERT = 255;
     static final int MAX_PAYLOAD = 4 * 1024 * 1024;
+    static final int MAX_HANDSHAKE = 64 * 1024;
 
     private static final java.util.Set<Integer> TYPES = java.util.Set.of(
             HELLO, ACCEPT, REQUEST, DATA, END, AUTH_REQ, AUTH_RESP, AUTH_ERR,
@@ -46,6 +47,10 @@ public class Msg {
     }
 
     public static Msg receive(InputStream in) throws IOException {
+        return receive(in, MAX_PAYLOAD);
+    }
+
+    public static Msg receive(InputStream in, int maxLen) throws IOException {
         DataInputStream d = new DataInputStream(in);
         int version = d.readShort(), release = d.readShort();
         int type = d.readUnsignedByte();
@@ -54,7 +59,7 @@ public class Msg {
             throw new IOException("unsupported handshake version " + version + ":" + release);
         if (!TYPES.contains(type))
             throw new IOException("unknown message type " + type);
-        if (len < 0 || len > MAX_PAYLOAD)
+        if (len < 0 || len > maxLen)
             throw new IOException("invalid payload size " + len);
         byte[] payload = new byte[len];
         d.readFully(payload);

@@ -89,7 +89,7 @@ public class AuthClient {
     try (Socket s = new Socket(get("asHost"), Integer.parseInt(get("asPort")))) {
       s.setSoTimeout(15000);
       r.toMsg().send(s.getOutputStream());
-      res = AuthResponse.parse(Msg.receive(s.getInputStream()));
+      res = AuthResponse.parse(Msg.receive(s.getInputStream(), Msg.MAX_HANDSHAKE));
     }
     PublicKey asSignKey;
     try {

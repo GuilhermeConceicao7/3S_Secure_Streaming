@@ -66,7 +66,7 @@ public class ProxySocketServer {
             System.out.println(
                     "Secure proxy on http://localhost:" + port + "/  ->  3S server " + serverHost + ":" + serverPort);
             System.out.println("proposed suite: " + cfg.suites);
-            var pool = Executors.newCachedThreadPool();
+            var pool = Executors.newFixedThreadPool(64);
             while (true) {
                 Socket client = server.accept();
                 pool.submit(() -> handle(client, serverHost, serverPort));
@@ -193,7 +193,7 @@ public class ProxySocketServer {
 
         // ---- T2: check the server's signature BEFORE trusting its ECDHE value (stops
         // man-in-the-middle)
-        Msg t2 = Msg.receive(in);
+        Msg t2 = Msg.receive(in, Msg.MAX_HANDSHAKE);
         if (t2.type != Msg.ACCEPT)
             throw new IOException("expected ACCEPT");
         ByteArrayInputStream bais = new ByteArrayInputStream(t2.payload);

@@ -106,7 +106,7 @@ public class AdminClient {
         Integer.parseInt(cfg.getProperty("asPort", "8090").trim()))) {
       s.setSoTimeout(15000);
       r.toMsg().send(s.getOutputStream());
-      res = MgmtResult.parse(Msg.receive(s.getInputStream()));
+      res = MgmtResult.parse(Msg.receive(s.getInputStream(), Msg.MAX_HANDSHAKE));
     }
     if (!res.verify(
         Pki.validate(java.util.List.of(Pki.readCert(required("asCert"))), Pki.readCert(required("caCert")), "3S-AS")))

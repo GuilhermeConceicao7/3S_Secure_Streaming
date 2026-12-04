@@ -30,10 +30,13 @@ public class AuthServer {
   static final NonceCache authNonces = new NonceCache(2 * AUTH_SKEW_S * 1000);
   static final SecureRandom random = new SecureRandom();
 
+  static RateLimiter limiter;
+
   public static void main(String[] args) throws Exception {
     cfg = AuthConfig.load(args.length > 0 ? args[0] : "config/authserver.properties");
     users = new UserStore(cfg.usersFile);
     ExecutorService pool = Executors.newFixedThreadPool(cfg.threads);
+    limiter = new RateLimiter(cfg.rateLimit);
 
     try (ServerSocket server = new ServerSocket(cfg.port)) {
       System.out.println(
@@ -49,9 +52,15 @@ public class AuthServer {
   static void handle(Socket socket) {
     try (socket) {
       socket.setSoTimeout(15000);
+      String ip = socket.getInetAddress().getHostAddress();
+      if (!limiter.allow(ip)) {
+        System.out.println("[as] rate timit exceeded for " + ip);
+        Msg.sendAlert(socket.getOutputStream(), "too many requests, try later");
+        return;
+      }
       InputStream in = socket.getInputStream();
       OutputStream out = socket.getOutputStream();
-      Msg m = Msg.receive(in);
+      Msg m = Msg.receive(in, Msg.MAX_HANDSHAKE);
       try {
         switch (m.type) {
           case Msg.MGMT_REGISTER, Msg.MGMT_MODIFY, Msg.MGMT_DELETE -> handleMgmt(m, out);

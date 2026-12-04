@@ -19,6 +19,8 @@ public class AuthConfig {
   public byte[] signChainBytes; // encoded once
   public java.security.cert.X509Certificate ca;
 
+  public int rateLimit;
+
   public static AuthConfig load(String file) throws Exception {
     Properties p = new Properties();
     try (FileInputStream in = new FileInputStream(file)) {
@@ -40,6 +42,7 @@ public class AuthConfig {
     c.signChainBytes = Pki.encode(c.signChain);
     java.util.Arrays.fill(pw, '\0');
     c.ca = Pki.readCert(required(p, "caCert"));
+    c.rateLimit = Integer.parseInt(p.getProperty("rateLimitPerMinute", "60").trim());
     try {
       Pki.validate(c.signChain, c.ca, c.issuer);
     } catch (Exception e) {

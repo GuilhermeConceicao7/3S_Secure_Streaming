@@ -66,7 +66,7 @@ public class StreamServer {
             System.out.println(
                     "3S stream server on port " + port + "  (dir: " + root + ", block size " + cfg.blockSize + ")");
             System.out.println("accepted suites: " + cfg.suites + "  key agreement: " + cfg.keyAgreement);
-            var pool = Executors.newCachedThreadPool();
+            var pool = Executors.newFixedThreadPool(64);
             while (true) {
                 Socket client = server.accept();
                 pool.submit(() -> handle(client, root, cfg));
@@ -97,7 +97,7 @@ public class StreamServer {
 
     static Request handshake(InputStream in, OutputStream out, Config cfg) throws Exception {
         // ---- T1
-        Msg t1 = Msg.receive(in);
+        Msg t1 = Msg.receive(in, Msg.MAX_HANDSHAKE);
         if (t1.type != Msg.HELLO)
             throw new IOException("expected HELLO");
         DataInputStream d = new DataInputStream(new ByteArrayInputStream(t1.payload));

@@ -4,18 +4,20 @@ import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.security.*;
+import java.security.cert.X509Certificate;
 import java.security.spec.ECGenParameterSpec;
-import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.List;
 import java.util.Properties;
 
 /**
- * Test client of the authentication protocol (does what the Proxy will do in
- * step 4).
+ * Test client of the authentication protocol (does what the Proxy does, with
+ * attack modes).
+ * Uses the same config as the Proxy (config/proxyauth.properties): user
+ * keystore + certificates.
  * Usage: java AuthTest [config=config/proxyauth.properties] [mode]
  * modes: ok (default) | validity=N | replay | wrongkey | attr=k=v
  */
@@ -29,6 +31,15 @@ public class AuthTest {
     try (FileInputStream in = new FileInputStream(cfgFile)) {
       cfg.load(in);
     }
+
+    // ---- the user's identity: keystore with private key + certificate chain (CN =
+    // email)
+    char[] kpw = Utils.secret("USER_KEYSTORE_PW", cfg.getProperty("userKeystorePassword"));
+    KeyStore ks = Pki.keystore(get("userKeystore"), kpw);
+    String alias = get("userKeystoreAlias");
+    PrivateKey userKey = Pki.privateKey(ks, alias, kpw);
+    List<X509Certificate> chain = Pki.chain(ks, alias);
+    Arrays.fill(kpw, '\0');
 
     // ---- 1. Claiming Credential
     AuthRequest r = new AuthRequest();
@@ -48,13 +59,12 @@ public class AuthTest {
     byte[] pwBytes = new byte[bb.remaining()];
     bb.get(pwBytes);
     r.encPassword = Ecies.encrypt(publicKey(get("asEncPublicKey")), pwBytes, r.nonce); // aad = nonce
-    java.util.Arrays.fill(pw, '\0');
-    java.util.Arrays.fill(pwBytes, (byte) 0);
+    Arrays.fill(pw, '\0');
+    Arrays.fill(pwBytes, (byte) 0);
 
-    r.publicKey = Files.readAllBytes(Path.of(get("userPublicKey")));
-    PrivateKey userKey = KeyFactory.getInstance("EC")
-        .generatePrivate(new PKCS8EncodedKeySpec(Files.readAllBytes(Path.of(get("userPrivateKey")))));
-    if (mode.equals("wrongkey")) { // attacker: right password, but not the user's key
+    r.publicKey = chain.get(0).getPublicKey().getEncoded();
+    r.certChain = Pki.encode(chain);
+    if (mode.equals("wrongkey")) { // attacker: right password and alice's certificate, but not her key
       KeyPairGenerator kpg = KeyPairGenerator.getInstance("EC");
       kpg.initialize(new ECGenParameterSpec("secp256r1"));
       userKey = kpg.generateKeyPair().getPrivate();
@@ -75,13 +85,14 @@ public class AuthTest {
     try (Socket s = new Socket(get("asHost"), Integer.parseInt(get("asPort")))) {
       s.setSoTimeout(15000);
       request.send(s.getOutputStream());
-      return AuthResponse.parse(Msg.receive(s.getInputStream()));
+      return AuthResponse.parse(Msg.receive(s.getInputStream(), Msg.MAX_HANDSHAKE));
     }
   }
 
   /** What the Proxy must check in the answer before trusting it. */
   static void check(AuthRequest r, AuthResponse res) throws Exception {
-    PublicKey asKey = publicKey(get("asSignPublicKey"));
+    X509Certificate ca = Pki.readCert(get("caCert"));
+    PublicKey asKey = Pki.validate(Pki.decode(res.certChain), ca, get("asName")); // our CA, CN=3S-AS
     if (!res.ok) {
       if (!res.verifyError(asKey))
         throw new SecurityException("error not signed by the AS");
@@ -90,7 +101,7 @@ public class AuthTest {
       System.out.println("AUTH_ERR (signed by the AS): " + res.message);
       return;
     }
-    JWTClaimsSet c = Jwt.verify(res.token, asKey); // ES256 + AS signature
+    JWTClaimsSet c = Jwt.verify(res.token, asKey);
     String expectedNonce = Base64.getUrlEncoder().withoutPadding().encodeToString(Utils.sha256(r.nonce));
     if (!expectedNonce.equals(c.getStringClaim("nonce")))
       throw new SecurityException("token is not for this request");
