@@ -8,10 +8,10 @@ import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * Protects ONE message with the negotiated cipher suite (one instance per direction).
- * A new random IV is used for every message and sent in front of the ciphertext:
- *   AEAD (AES-GCM, ChaCha20-Poly1305):  IV || ciphertext+tag                      (aad authenticated by the cipher)
- *   AES-CBC / AES-CTR + HMAC:           IV || ciphertext || HMAC(aad||IV||ciphertext)   (encrypt-then-MAC, MAC checked first)
+ * Protects ONE message with the negotiated AEAD suite (one instance per direction, one key per direction).
+ * A new random 12-byte nonce (IV) is used for every message and sent in front of the ciphertext:
+ *   IV || ciphertext + 16-byte tag      (the aad = version | release | type | sequence number is authenticated too)
+ * The non-AEAD branches (CBC/CTR + HMAC, plain ChaCha20) are left over from WA1 and are never used now.
  */
 public class Crypto {
     private static SecureRandom random = new SecureRandom();
@@ -29,7 +29,7 @@ public class Crypto {
     private Cipher cipher(int mode, byte[] iv) throws Exception {
         Cipher c = Cipher.getInstance(suite.transformation());           // e.g. "AES/GCM/NoPadding" (as in the labs)
         if (suite.mode.equals("GCM")) c.init(mode, key, new GCMParameterSpec(128, iv));
-        else if (suite.alg.equals("ChaCha20") && !suite.aead()) c.init(mode, key, new ChaCha20ParameterSpec(iv, 1));   // plain ChaCha20 (Lab 3.1): nonce + block counter
+        else if (suite.alg.equals("ChaCha20") && !suite.aead()) c.init(mode, key, new ChaCha20ParameterSpec(iv, 1));   // WA1 leftover: plain ChaCha20 (never used now)
         else c.init(mode, key, new IvParameterSpec(iv));
         return c;
     }

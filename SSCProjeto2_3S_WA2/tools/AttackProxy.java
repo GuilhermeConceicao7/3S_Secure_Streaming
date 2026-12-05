@@ -1,16 +1,18 @@
-import java.io.InputStream;
-import java.io.OutputStream;
+import java.io.*;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.security.KeyPairGenerator;
+import java.security.Signature;
+import java.security.spec.ECGenParameterSpec;
 
 /**
  * Active man-in-the-middle for the security tests: sits between proxy and
- * server and attacks the
- * server->proxy direction.
+ * server and attacks one direction (chosen by the mode).
  * Usage: java AttackProxy <listenPort> <serverHost> <serverPort> <mode> [n]
  * server -> proxy modes: pass | flip-data | flip-accept | drop | dup | swap |
  * truncate | replay-old (n = which DATA message; 1 = metadata)
- * proxy -> server modes: flip-hello | downgrade | ecb-hello | flip-request
+ * proxy -> server modes: flip-hello | downgrade | ecb-hello | flip-request |
+ * flip-token | stolen-token | replay-hello | big-hello
  */
 public class AttackProxy {
     public static void main(String[] a) throws Exception {
@@ -23,10 +25,10 @@ public class AttackProxy {
                 Socket c = ss.accept();
                 new Thread(() -> {
                     try (c; Socket s = new Socket(host, port)) {
-                        new Thread(() -> { // proxy -> server (attacked only by the *-hello / downgrade / flip-request
+                        new Thread(() -> { // proxy -> server (attacked only by the proxy -> server
                                            // modes)
                             try {
-                                attackUp(c.getInputStream(), s.getOutputStream(), mode);
+                                attackUp(c.getInputStream(), s.getOutputStream(), mode, host, port);
                             } catch (Exception e) {
                             }
                         }).start();
@@ -41,14 +43,15 @@ public class AttackProxy {
     /**
      * proxy -> server direction. Messages: 1st = HELLO, 2nd = REQUEST (everything
      * else passes untouched).
-     * flip-hello : flips one bit of the proxy's ECDHE value in HELLO
-     * downgrade : rewrites the proposed suite AES-256 -> AES-128 inside HELLO (the
-     * server accepts it!)
-     * ecb-hello : forges a proposal of AES/ECB/PKCS5Padding (a proxy refuses to
-     * propose it by itself)
+     * flip-hello : flips the last bit of HELLO (the proxy's signature)
+     * downgrade : rewrites the proposed suites to AES-128 only (detected: the
+     * proxy's signature covers the list)
+     * ecb-hello : forges a proposal of TLS_AES_128_ECB_SHA256 (no such suite; a
+     * proxy refuses to propose it by itself)
      * flip-request : flips one bit of the encrypted REQUEST
+     * flip-token / stolen-token / replay-hello / big-hello: see the methods below
      */
-    static void attackUp(InputStream in, OutputStream out, String mode) throws Exception {
+    static void attackUp(InputStream in, OutputStream out, String mode, String host, int port) throws Exception {
         int count = 0;
         while (true) {
             Msg m = Msg.receive(in);
@@ -61,7 +64,15 @@ public class AttackProxy {
                 m.payload = rewriteSuites(m.payload, l -> java.util.List.of("TLS_AES_128_ECB_SHA256"));
             if (count == 2 && mode.equals("flip-request"))
                 m.payload[m.payload.length - 1] ^= 1;
+            if (count == 1 && mode.equals("flip-token"))
+                flipToken(m.payload);
+            if (count == 1 && mode.equals("stolen-token"))
+                m.payload = resignHello(m.payload);
+            if (count == 1 && mode.equals("big-hello"))
+                m = new Msg(Msg.HELLO, new byte[100_000]);
             m.send(out);
+            if (count == 1 && mode.equals("replay-hello"))
+                replayLater(m, host, port);
         }
     }
 
@@ -137,5 +148,76 @@ public class AttackProxy {
             if (m.type == Msg.END)
                 return;
         }
+
+    }
+
+    /**
+     * HELLO = SEQX(8) | NP(32) | n | n x UTF(suite) | len | ECDHE | UTF(token) |
+     * len | signature.
+     * Returns { where the token starts, where the signature starts } (both at their
+     * 2-byte length).
+     */
+    static int[] helloOffsets(byte[] hello) throws IOException {
+        DataInputStream d = new DataInputStream(new ByteArrayInputStream(hello));
+        d.readNBytes(8 + 32);
+        int n = d.readUnsignedByte();
+        for (int i = 0; i < n; i++)
+            d.readUTF();
+        d.readNBytes(d.readUnsignedShort());
+        int tokenAt = hello.length - d.available();
+        d.readUTF();
+        int sigAt = hello.length - d.available();
+        return new int[] { tokenAt, sigAt };
+    }
+
+    /**
+     * Changes one character of the JWT's signature part (header.payload.SIGNATURE).
+     */
+    static void flipToken(byte[] hello) throws IOException {
+        int lastDot = helloOffsets(hello)[1] - 1;
+        while (hello[lastDot] != '.')
+            lastDot--;
+        int i = lastDot + 5;
+        hello[i] = (byte) (hello[i] == 'A' ? 'B' : 'A');
+    }
+
+    /**
+     * Stolen token: keeps alice's token but signs the HELLO with the attacker's own
+     * key.
+     */
+    static byte[] resignHello(byte[] hello) throws Exception {
+        int sigAt = helloOffsets(hello)[1];
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("EC");
+        kpg.initialize(new ECGenParameterSpec("secp256r1"));
+        Signature s = Signature.getInstance("SHA256withECDSA");
+        s.initSign(kpg.generateKeyPair().getPrivate());
+        s.update("3S proxy signature".getBytes());
+        s.update(hello, 0, sigAt);
+        byte[] sig = s.sign();
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        DataOutputStream o = new DataOutputStream(b);
+        o.write(hello, 0, sigAt);
+        o.writeShort(sig.length);
+        o.write(sig);
+        return b.toByteArray();
+    }
+
+    /**
+     * Replay: half a second later, sends a copy of the captured HELLO on a new
+     * connection.
+     */
+    static void replayLater(Msg hello, String host, int port) {
+        new Thread(() -> {
+            try {
+                Thread.sleep(500);
+                try (Socket s = new Socket(host, port)) {
+                    hello.send(s.getOutputStream());
+                    Msg.receive(s.getInputStream());
+                    System.out.println("replayed HELLO ACCEPTED by the server (BAD)");
+                }
+            } catch (Exception e) {
+                System.out.println("replayed HELLO -> " + e.getMessage());
+            }
+        }).start();
     }
 }

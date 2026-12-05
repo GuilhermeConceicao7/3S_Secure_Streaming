@@ -3,6 +3,7 @@ import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.Signature;
 
+/** Answer of the MGMT API, AS -> Admin (MGMT_RESULT), signed by the AS (label "3S-MGMT-RESULT-v1"). */
 public class MgmtResult {
   static final String LABEL = "3S-MGMT-RESULT-v1";
 

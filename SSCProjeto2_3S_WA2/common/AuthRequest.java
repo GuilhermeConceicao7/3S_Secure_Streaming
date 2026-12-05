@@ -9,12 +9,12 @@ import java.security.Signature;
  * UTF(proxyId) | UTF(audience)
  * | len+nonce(32) | long notBefore | long notAfter | len+ECIES(AS enc key,
  * password, aad = nonce)
- * payload = signed part | len+userPublicKey | len+ECDSA signature of the user
- * over the signed part
- * The user's public key is NOT signed (assignment, 2.1.2.1): the AS verifies
- * the signature with the key
- * stored in its registry and only checks that the key sent here is the same
- * one.
+ * payload = signed part | len+userPublicKey | len+certChain (X.509, CN = email)
+ * | len+ECDSA signature of the user over the signed part
+ * The user's public key and certificate are NOT signed (assignment, 2.1.2.1):
+ * the AS verifies the signature with the key stored in its registry, checks
+ * that the key sent here is the same one, and validates the certificate
+ * against its CA.
  */
 public class AuthRequest {
   static final String LABEL = "3S-AUTH-v1";

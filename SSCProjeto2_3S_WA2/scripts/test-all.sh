@@ -1,5 +1,6 @@
 #!/bin/bash
-# Automated validation: every cipher suite, suite negotiation, Range/seek, concurrency, rejected configs and active attacks.
+# Automated validation: every cipher suite, suite negotiation, Range/seek, concurrency, rejected configs,
+# active attacks on the streaming channel and attacks on the Authentication Server (replay, wrong key, lockout).
 # Needs: bash, java, curl, sha256sum. Run from the project root after scripts/build.sh.   usage: scripts/test-all.sh [media-file]
 cd "$(dirname "$0")/.."
 MEDIA=${1:-media/1.mp4}; NAME=$(basename "$MEDIA"); MDIR=$(dirname "$MEDIA")
@@ -81,7 +82,8 @@ for cfg in config/proxy-variants/aes256-gcm.config config/proxy-variants/aes128-
 done
 
 echo "== 6. Active attacker, proxy -> server direction (handshake messages)"
-for atk in "flip-hello 1 signature" "downgrade 1 signature" "ecb-hello 1 cipher suite" "flip-request 1 authentication"; do
+for atk in "flip-hello 1 signature" "downgrade 1 signature" "ecb-hello 1 cipher suite" "flip-request 1 authentication" \
+           "flip-token 1 token rejected" "stolen-token 1 bad proxy signature"; do
   set -- $atk                                                # $2 = which message, rest = text the failure reason must contain
   expect="${*:3}"
   java -cp "out:lib/*" AttackProxy $MITM localhost $SRV $1 $2 > /tmp/3s-attack.log 2>&1 & wait_port $MITM
@@ -92,5 +94,48 @@ for atk in "flip-hello 1 signature" "downgrade 1 signature" "ecb-hello 1 cipher 
   if [ "$got" != "$REF" ] && [[ "$why" == *"$expect"* ]]; then ok "$1 -> $why"; else bad "$1 NOT detected as expected (reason: '$why')"; fi
   stop_proxy; stop_mitm
 done
+echo "== 7. Attacks on the Authentication Server (AuthTest acts as the attacker)"
+# auth_expect <name> <password> <mode> <text that must appear in AuthTest's output>
+auth_expect() {
+  local out
+  out=$(printf '%s\n' "$2" | java -cp "out:lib/*" AuthTest config/proxyauth.properties "$3" 2>&1)
+  if grep -q "$4" <<<"$out"; then ok "$1"; else bad "$1"; echo "$out" | tail -3; fi
+}
+admin() { java -cp "out:lib/*" AdminClient "$@" >> /tmp/3s-admin.log 2>&1; }
+: > /tmp/3s-admin.log
+admin modify alice@nova.pt maxFails=10                   # the attacks below count as failures: don't lock alice yet
+auth_expect "AS: normal login -> token"                         "$PW" ok                  "TOKEN OK"
+auth_expect "AS: replayed request -> refused (nonce seen)"      "$PW" replay              "AUTH_ERR"
+auth_expect "AS: signed with another key -> refused"            "$PW" wrongkey            "AUTH_ERR"
+auth_expect "AS: validity too long (600 s) -> refused"          "$PW" validity=600        "AUTH_ERR"
+auth_expect "AS: wrong attribute -> refused"                    "$PW" attr=dob=1999-01-01 "AUTH_ERR"
+
+# replay of a captured HELLO: the real session works, the copy is refused
+java -cp "out:lib/*" AttackProxy $MITM localhost $SRV replay-hello 1 > /tmp/3s-attack.log 2>&1 & wait_port $MITM
+start_proxy config/proxycrypto.config $MITM
+got=$(get localhost:$PRX/video/$NAME); sleep 1
+[ "$got" = "$REF" ] && grep -q "handshake rejected: replayed HELLO" /tmp/3s-server.log \
+  && ok "replay-hello -> original session OK, replayed copy refused" || bad "replay-hello NOT detected"
+stop_proxy; stop_mitm
+
+# huge HELLO (100 000 bytes): refused by the 64 KiB limit without reading the body
+java -cp "out:lib/*" AttackProxy $MITM localhost $SRV big-hello 1 > /tmp/3s-attack.log 2>&1 & wait_port $MITM
+start_proxy config/proxycrypto.config $MITM
+curl -s -m 10 -o /tmp/3s-att.out localhost:$PRX/video/$NAME; sleep 0.4
+[ "$(sha256sum /tmp/3s-att.out | cut -d' ' -f1)" != "$REF" ] && grep -q "invalid payload size 100000" /tmp/3s-server.log \
+  && ok "big-hello -> refused by MAX_HANDSHAKE" || bad "big-hello NOT refused"
+stop_proxy; stop_mitm
+
+echo "== 8. Password guessing: lockout and unlock by the admin"
+auth_expect "AS: login after the attacks (resets the failure counter)" "$PW" ok "TOKEN OK"
+admin modify alice@nova.pt maxFails=3
+for i in 1 2 3; do
+  auth_expect "AS: wrong password $i -> refused"                "wrong-pw-$i" ok "AUTH_ERR"
+done
+auth_expect "AS: account locked -> even the right password fails" "$PW" ok           "AUTH_ERR"
+admin modify alice@nova.pt status=ACTIVE
+auth_expect "AS: unlocked by the admin -> token again"          "$PW" ok                  "TOKEN OK"
+admin modify alice@nova.pt maxFails=5                    # back to the normal value (put yours here)
+
 echo; echo "RESULT: $PASS passed, $FAIL failed"
 [ $FAIL = 0 ]

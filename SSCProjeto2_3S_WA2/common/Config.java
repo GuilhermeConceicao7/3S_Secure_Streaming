@@ -13,10 +13,13 @@ import org.w3c.dom.NodeList;
 /**
  * Reads proxycrypto.config / sservercrypto.config (XML). Nothing cryptographic
  * is hard-coded.
- * - proxy file : ONE suite (what the proxy proposes) + the server's PUBLIC key
- * (<TrustedServer>)
- * - server file: <AcceptedSuites><Suite>...</Suite>...</AcceptedSuites> + its
- * PRIVATE key (<ServerIdentity>)
+ * - proxy file : <CipherSuites> (suites it proposes, by preference),
+ * <KeyAgreement>, <TrustedCA> and <TrustedServer><Name> (expected CN of the
+ * server certificate)
+ * - server file: <CipherSuites> (suites it accepts, by preference),
+ * <ServerIdentity> (PKCS#12 keystore with its key + certificate chain),
+ * <ServerName> (expected aud of the tokens), <TrustedCA> and <TrustedAS>
+ * (issuer name + certificate of the AS, validated against the CA at startup)
  */
 public class Config {
 
@@ -31,12 +34,14 @@ public class Config {
     public String trustedServerName;
 
     /**
-     * One cipher suite. Wire/config string (PCC): ALG/MODE/PADDING/KEYBITS/MAC e.g.
-     * AES/GCM/NoPadding/256/NULL
+     * One TLS 1.3 cipher suite (AEAD only), identified on the wire and in the
+     * configs by its TLS name, e.g. TLS_AES_256_GCM_SHA384. kdfHmac = the HMAC
+     * used by HKDF (the suite's hash). The padding/mac fields and macJca/macLen
+     * are left over from WA1 (no AEAD-less suites remain).
      */
     public static class Suite {
         public String name;
-        public String alg, mode, padding, mac; // mac: NULL or HMAC-SHA256/384/512
+        public String alg, mode, padding, mac; // padding is always NoPadding, mac always NULL (AEAD)
         public int keyBits;
         public String kdfHmac;
 
@@ -100,10 +105,11 @@ public class Config {
 
     public List<Suite> suites = new ArrayList<>();
     public String keyAgreement = "X25519"; // ECDHE curve: X25519 or X448
-    public PublicKey serverPublicKey; // proxy side: pinned server key
-    public PrivateKey serverPrivateKey; // server side: its Ed25519 identity
+    public PublicKey serverPublicKey; // unused since step 6 (the proxy validates the server certificate)
+    public PrivateKey serverPrivateKey; // server side: its ECDSA P-256 key (from the keystore)
     public int blockSize = 16384; // server side
 
+    /** Server side: first suite of OUR list that the proxy also proposed (server preference, as in TLS); null if none. */
     public Suite choose(List<Suite> proposed) {
         for (Suite s : suites)
             if (proposed.contains(s))

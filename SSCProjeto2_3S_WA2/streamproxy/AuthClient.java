@@ -15,7 +15,7 @@ public class AuthClient {
   private static final SecureRandom random = new SecureRandom();
 
   private final Properties cfg = new Properties();
-  private final char[] password; // TO CHANCE this is not secure to save the password in local memory
+  private final char[] password; // kept in memory to renew the token (known limitation: a refresh token would avoid it)
   private final long validity;
 
   private final java.security.cert.X509Certificate ca;

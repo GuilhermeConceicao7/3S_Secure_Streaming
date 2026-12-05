@@ -22,7 +22,7 @@ import java.security.*;
 public class AuthServer {
   static AuthConfig cfg;
   static UserStore users;
-  static final long MAX_SKEW_MS = 60_000; // requests older or nwere are rejected
+  static final long MAX_SKEW_MS = 60_000; // MGMT requests older or newer than this are rejected
   static final NonceCache mgmtNonces = new NonceCache(MAX_SKEW_MS * 2);
 
   static final long AUTH_SKEW_S = 30;
@@ -54,7 +54,7 @@ public class AuthServer {
       socket.setSoTimeout(15000);
       String ip = socket.getInetAddress().getHostAddress();
       if (!limiter.allow(ip)) {
-        System.out.println("[as] rate timit exceeded for " + ip);
+        System.out.println("[as] rate limit exceeded for " + ip);
         Msg.sendAlert(socket.getOutputStream(), "too many requests, try later");
         return;
       }
@@ -205,8 +205,10 @@ public class AuthServer {
   }
 
   /**
-   * All checks, cheapest first; returns the signed token. Factor failures count
-   * towards the account threshold.
+   * All checks, cheapest first; returns the signed token. Only failures AFTER the
+   * user's signature is verified (username, attributes, password) count towards
+   * the account threshold: before that, anyone who knows the email could block
+   * the account (and without the user's key nobody ever reaches the password check).
    */
   static String authenticate(AuthRequest r) throws Exception {
     long now = System.currentTimeMillis() / 1000;
@@ -231,16 +233,16 @@ public class AuthServer {
     try {
       certified = Pki.validate(Pki.decode(r.certChain), cfg.ca, r.email);
     } catch (Exception e) {
-      throw fail(u, "user certificate rejected: " + e.getMessage());
+      throw new SecurityException("user certificate rejected: " + e.getMessage());
     }
     if (!MessageDigest.isEqual(certified.getEncoded(), u.publicKey))
-      throw fail(u, "user certificate does not certify the registered key");
+      throw new SecurityException("user certificate does not certify the registered key");
 
     if (!MessageDigest.isEqual(r.publicKey, u.publicKey))
-      throw fail(u, "public key differs from the registered one");
+      throw new SecurityException("public key differs from the registered one");
     PublicKey registered = KeyFactory.getInstance("EC").generatePublic(new X509EncodedKeySpec(u.publicKey));
     if (!r.verify(registered))
-      throw fail(u, "bad user signature");
+      throw new SecurityException("bad user signature");
 
     if (!authNonces.fresh(r.nonce))
       throw new SecurityException("replayed request");

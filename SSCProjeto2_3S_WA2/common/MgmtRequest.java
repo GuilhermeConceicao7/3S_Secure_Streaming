@@ -3,6 +3,10 @@ import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.Signature;
 
+/**
+ * Request of the MGMT API, Admin -> AS (MGMT_REGISTER / MGMT_MODIFY / MGMT_DELETE).
+ * Signed by the admin (label "3S-MGMT-v1") with a timestamp and a nonce (anti-replay).
+ */
 public class MgmtRequest {
   static final String LABEL = "3S-MGMT-v1";
 

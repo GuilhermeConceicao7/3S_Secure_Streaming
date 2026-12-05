@@ -5,10 +5,11 @@ import java.security.Signature;
 
 /**
  * Answer AS -> Proxy.
- * AUTH_RESP: UTF(token) -- the token is a JWT signed by the AS and carries
- * SHA256(nonce): no extra signature needed
- * AUTH_ERR : UTF("3S-AUTH-ERR-v1") | len+nonce | UTF(message) | len + AS
- * signature over the fields before it
+ * AUTH_RESP: UTF(token) | len+AS certChain -- the token is a JWT signed by the
+ * AS and carries SHA256(nonce): no extra signature needed
+ * AUTH_ERR : UTF("3S-AUTH-ERR-v1") | len+nonce | UTF(message) | len+AS
+ * signature over the fields before it | len+AS certChain
+ * The Proxy validates the AS chain (our CA, CN = 3S-AS) before using its key.
  * The error is signed and bound to the request's nonce too, so an attacker
  * cannot forge or replay a "failed" answer.
  */

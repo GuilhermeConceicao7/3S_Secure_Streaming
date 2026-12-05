@@ -18,8 +18,9 @@ import javax.crypto.KeyAgreement;
  * so Range requests / seeking work).
  * The encrypted blocks are decrypted here and the media is forwarded to the
  * browser block by block.
+ * At startup it asks for the user's password and authenticates with the AS
+ * (AuthClient); the token is renewed before it expires and sent in every T1.
  * After each session it prints the statistics required by the assignment.
- *
  */
 public class ProxySocketServer {
 
@@ -60,7 +61,10 @@ public class ProxySocketServer {
         String authCfg = args.length > 4 ? args[4] : "config/proxyauth.properties";
         char[] password = readPassword("Password for the user in " + authCfg + ": ");
         auth = new AuthClient(authCfg, password);
+        long tAuth = System.nanoTime();
         auth.getToken();
+        System.out.println(
+                String.format(Locale.ROOT, "[auth] token obtained in %.1f ms", (System.nanoTime() - tAuth) / 1e6));
 
         try (ServerSocket server = new ServerSocket(port)) {
             System.out.println(
@@ -264,11 +268,14 @@ public class ProxySocketServer {
         long t0 = System.nanoTime(), tFirst = 0, tLast = 0;
         long received = 0, forwarded = 0, bytes = 0, announced = 0;
         double handshakeMs = 0;
+        double authMs = 0;
         String error = null;
         SecureStream s = null;
         boolean headersSent = false, aborted = false;
         try (Socket server = new Socket(host, port)) {
             String token = auth.getToken();
+            long tAuth = System.nanoTime();
+            authMs = (tAuth - t0) / 1e6;
             server.setSoTimeout(30000);
             InputStream in = server.getInputStream();
             s = handshake(in, server.getOutputStream(), name, range, token);
@@ -327,11 +334,11 @@ public class ProxySocketServer {
                 double secs = Math.max(tLast - tFirst, 1) / 1e9;
                 double overhead = bytes == 0 ? 0 : 100.0 * (s.wireBytes - bytes) / bytes;
                 System.out.println(String.format(Locale.ROOT,
-                        "[session] %s %s user=%s range=%s | encrypted blocks received=%d, decrypted+forwarded=%d | media bytes=%d (original requested=%d) | received from server=%d bytes (+%.2f%%) | handshake=%.1f ms, streaming=%.3f s, throughput=%.2f MB/s%s",
+                        "[session] %s %s user=%s range=%s | encrypted blocks received=%d, decrypted+forwarded=%d | media bytes=%d (original requested=%d) | received from server=%d bytes (+%.2f%%) | auth=%1f ms, handshake=%.1f ms, streaming=%.3f s, throughput=%.2f MB/s%s",
                         error == null ? "OK" : aborted ? "ABORTED-BY-BROWSER" : "FAILED", name, auth.user(), range,
                         received,
                         forwarded, bytes, announced,
-                        s.wireBytes, overhead, handshakeMs, secs, bytes / secs / 1e6,
+                        s.wireBytes, overhead, authMs, handshakeMs, secs, bytes / secs / 1e6,
                         error == null ? "" : " | " + error));
             }
         }

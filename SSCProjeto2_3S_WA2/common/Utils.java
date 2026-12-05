@@ -56,8 +56,9 @@ public class Utils {
     }
 
     /**
-     * Key derivation (HKDF, RFC 5869, with HMAC-SHA256): len bytes from the DH
-     * secret, bound to salt and label.
+     * Key derivation (HKDF, RFC 5869) with the HMAC given (the suite's hash:
+     * HmacSHA256 or HmacSHA384): len bytes from the DH secret, bound to the salt
+     * (hash of the handshake) and to the label ("enc c2s" / "enc s2c").
      */
     public static byte[] kdf(String hmacAlg, byte[] secret, byte[] salt, String label, int len) throws Exception {
         byte[] prk = hmac(hmacAlg, salt, secret); // extract
@@ -88,6 +89,7 @@ public class Utils {
         return in.readNBytes(len);
     }
 
+    /** A secret (keystore password): the environment variable if set, else the config value (demo only). */
     static char[] secret(String env, String fallback) {
         String v = System.getenv(env);
         if (v == null)

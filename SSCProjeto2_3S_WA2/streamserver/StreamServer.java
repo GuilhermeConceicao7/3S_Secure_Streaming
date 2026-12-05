@@ -18,14 +18,15 @@ import com.nimbusds.jwt.JWTClaimsSet;
 /**
  * Secure Stream Server: streams the MP4 files of mediaDir to Secure Proxies
  * over the 3S secure channel.
- * (Same structure as the original StreamServer: one thread per connection,
- * Range support, blocks read with RandomAccessFile.)
+ * (Same structure as the original StreamServer: Range support, blocks read with
+ * RandomAccessFile; connections handled by a fixed thread pool.)
  *
  * Handshake (see README):
- * T1 HELLO proxy->server SEQX | NP | suite | ECDHE(proxy)
- * T2 ACCEPT server->proxy SEQX+1 | SRV | suite | ECDHE(server) |
- * SHA256withECDSA
- * signature (authenticates the ECDHE exchange)
+ * T1 HELLO proxy->server SEQX | NP | n | n x suite | ECDHE(proxy) | token (JWT
+ * from the AS) | proxy signature (with the key in the token's cnf claim)
+ * T2 ACCEPT server->proxy SEQX+1 | SRV | chosen suite | ECDHE(server) |
+ * SHA256withECDSA signature over SHA256(T1) + these fields | server
+ * certificate chain
  * T3 REQUEST proxy->server encrypted: SEQX+2 | SHA256(SRV) | media | range
  * then T4 DATA blocks (encrypted, sequence numbers) and finally T5 END.
  *
@@ -58,9 +59,9 @@ public class StreamServer {
         Path root = Paths.get(args.length > 1 ? args[1] : "media").toAbsolutePath().normalize();
         Config cfg = Config.load(args.length > 2 ? args[2] : "config/sservercrypto.config");
         if (cfg.serverPrivateKey == null)
-            throw new Exception("config needs <ServerIdentity><PrivateKey>");
+            throw new Exception("config needs <ServerIdentity> (keystore, alias, password)");
         if (cfg.asPublicKey == null || cfg.serverName == null)
-            throw new Exception("config needs <TrustedAS><PublicKey> and <ServerName>");
+            throw new Exception("config needs <TrustedAS><Certificate> and <ServerName>");
 
         try (ServerSocket server = new ServerSocket(port)) {
             System.out.println(

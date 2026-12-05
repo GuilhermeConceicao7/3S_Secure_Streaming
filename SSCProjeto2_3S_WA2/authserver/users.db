@@ -1,0 +1,2 @@
+# email;username;attrs;status;maxFails;fails;argon2Hash;salt;argon2Params;ecdsaPublicKey;certPath
+alice@nova.pt;alice;dob=2001-03-04|tel=912345678;ACTIVE;5;0;YLF6Pm4doJ1AUVUhcnlqym8TuZt6EqVY4NJeZ+2ekJM=;Ljkl9Q2gB7uzDASI73JjZQ==;t=3,m=65536,p=2;MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAExdHV9QZyQ4xhKeGUPIC4851zu3FBPay4GjVFsV6HQS7LkXuUYlH0bL7kw5lM3RqT1yqei46m3iwVZ/br6I8n+A==;-

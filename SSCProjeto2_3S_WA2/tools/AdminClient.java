@@ -18,9 +18,9 @@ import java.util.*;
  * the AS.
  * Usage: java AdminClient [-c config/admin.properties] <command> ...
  * register <email> <username> <attrs k=v|k=v or -> [maxFails] asks for the
- * password, creates keys/<email>.key
+ * password, creates keysDir/<email>.key and .pub
  * modify <email> [username=..] [attrs=k=v|k=v] [maxFails=N]
- * [status=ACTIVE|BLOCKED] [password] [newkey]
+ * [status=ACTIVE|BLOCKED] [password] [newkey] [cert=file.crt]
  * delete <email>
  */
 public class AdminClient {
