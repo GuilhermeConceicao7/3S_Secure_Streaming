@@ -12,7 +12,7 @@ import java.security.spec.ECGenParameterSpec;
  * server -> proxy modes: pass | flip-data | flip-accept | drop | dup | swap |
  * truncate | replay-old (n = which DATA message; 1 = metadata)
  * proxy -> server modes: flip-hello | downgrade | ecb-hello | flip-request |
- * flip-token | stolen-token | replay-hello | big-hello
+ * flip-token | stolen-token | replay-hello | big-hello | expired-hello
  */
 public class AttackProxy {
     public static void main(String[] a) throws Exception {
@@ -50,6 +50,8 @@ public class AttackProxy {
      * proxy refuses to propose it by itself)
      * flip-request : flips one bit of the encrypted REQUEST
      * flip-token / stolen-token / replay-hello / big-hello: see the methods below
+     * expired-hello : like replay-hello, but resends the HELLO 40 s later, after
+     * the token expired (the proxy asks for 30 s tokens; the server allows 5 s)
      */
     static void attackUp(InputStream in, OutputStream out, String mode, String host, int port) throws Exception {
         int count = 0;
@@ -72,7 +74,9 @@ public class AttackProxy {
                 m = new Msg(Msg.HELLO, new byte[100_000]);
             m.send(out);
             if (count == 1 && mode.equals("replay-hello"))
-                replayLater(m, host, port);
+                replayLater(m, host, port, 500);
+            if (count == 1 && mode.equals("expired-hello"))
+                replayLater(m, host, port, 40_000);
         }
     }
 
@@ -203,13 +207,13 @@ public class AttackProxy {
     }
 
     /**
-     * Replay: half a second later, sends a copy of the captured HELLO on a new
+     * Replay: delayMs later, sends a copy of the captured HELLO on a new
      * connection.
      */
-    static void replayLater(Msg hello, String host, int port) {
+    static void replayLater(Msg hello, String host, int port, long delayMs) {
         new Thread(() -> {
             try {
-                Thread.sleep(500);
+                Thread.sleep(delayMs);
                 try (Socket s = new Socket(host, port)) {
                     hello.send(s.getOutputStream());
                     Msg.receive(s.getInputStream());

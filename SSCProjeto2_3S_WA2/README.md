@@ -37,8 +37,8 @@ key and certificate in `pki/alice.p12`.
 
 ## Tests and measurements
 ```bash
-ALICE_PW='12345678' bash scripts/test-all.sh        # 53 automatic tests (suites, ranges, concurrency, attacks)
-ALICE_PW='12345678' bash scripts/measure.sh media/2.mp4 11   # auth, handshake, throughput and overhead per suite
+ALICE_PW='12345678' bash scripts/test-all.sh        # 54 automatic tests (suites, ranges, concurrency, attacks)
+ALICE_PW='12345678' bash scripts/measure.sh media/2.mp4 10   # auth, handshake, throughput and overhead per suite
 ```
 
 ## Administration (MGMT API)

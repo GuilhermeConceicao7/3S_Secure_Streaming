@@ -126,6 +126,17 @@ curl -s -m 10 -o /tmp/3s-att.out localhost:$PRX/video/$NAME; sleep 0.4
   && ok "big-hello -> refused by MAX_HANDSHAKE" || bad "big-hello NOT refused"
 stop_proxy; stop_mitm
 
+# expired token: the proxy asks for a 30 s token; the attacker keeps a copy of the HELLO and sends it
+# again 40 s later (30 s + the server's 5 s tolerance): the server must refuse the expired token
+sed 's/^validity=.*/validity=30/' config/proxyauth.properties > /tmp/3s-proxyauth-30.properties
+java -cp "out:lib/*" AttackProxy $MITM localhost $SRV expired-hello 1 > /tmp/3s-attack.log 2>&1 & wait_port $MITM
+echo "$PW" | java -cp "out:lib/*" ProxySocketServer $PRX localhost $MITM config/proxycrypto.config /tmp/3s-proxyauth-30.properties > /tmp/3s-proxy.log 2>&1 & wait_port $PRX
+got=$(get localhost:$PRX/video/$NAME)
+echo "        (waiting 42 s for the token to expire)"; sleep 42
+[ "$got" = "$REF" ] && grep -q "token rejected: expired" /tmp/3s-server.log \
+  && ok "expired-token -> original session OK, same HELLO 40 s later refused (token expired)" || bad "expired-token NOT refused"
+stop_proxy; stop_mitm
+
 echo "== 8. Password guessing: lockout and unlock by the admin"
 auth_expect "AS: login after the attacks (resets the failure counter)" "$PW" ok "TOKEN OK"
 admin modify alice@nova.pt maxFails=3
